@@ -1,10 +1,10 @@
 # Modified: secure configuration and configurable OpenRouter integration.
 import os
 import sqlite3
+from contextlib import closing
 import threading
 import cv2
 import uuid
-import requests
 import whisper
 import markdown
 from flask import Flask, render_template, g, request, redirect, flash
@@ -20,15 +20,7 @@ DATABASE = 'database.db'
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY')
 if not app.config['SECRET_KEY']:
     raise RuntimeError('SECRET_KEY is missing from environment')
-API_KEY = os.getenv("API_KEY")
-OPENROUTER_MODEL = os.getenv(
-    "OPENROUTER_MODEL", "baidu/ernie-5.5-flash-preview:free"
-).strip()
-OPENROUTER_FALLBACK_MODEL = os.getenv("OPENROUTER_FALLBACK_MODEL", "").strip()
-OPENROUTER_MAX_TOKENS = int(os.getenv("OPENROUTER_MAX_TOKENS", "8192"))
-OPENROUTER_TIMEOUT = int(os.getenv("OPENROUTER_TIMEOUT", "180"))
-if OPENROUTER_MAX_TOKENS <= 0 or OPENROUTER_TIMEOUT <= 0:
-    raise ValueError("OpenRouter token limit and timeout must be positive")
+from openrouter_client import call_openrouter, OPENROUTER_MODEL
 # Folders
 app.config['UPLOAD_FOLDER_VIDEOS'] = 'static/videos'
 app.config['UPLOAD_FOLDER_THUMBS'] = 'static/thumbs'
@@ -86,49 +78,6 @@ def close_connection(exception):
         db.close()
 
 # --- OpenRouter API integration ---
-def call_openrouter(prompt):
-    if not API_KEY:
-        raise RuntimeError("OpenRouter API key is missing")
-
-    models = [OPENROUTER_MODEL]
-    if OPENROUTER_FALLBACK_MODEL and OPENROUTER_FALLBACK_MODEL not in models:
-        models.append(OPENROUTER_FALLBACK_MODEL)
-
-    errors = []
-    for model in models:
-        if not model.endswith(":free"):
-            errors.append(f"{model}: Non-free model rejected")
-            continue
-        try:
-            print(f"Requesting OpenRouter model: {model}")
-            response = requests.post(
-                "https://openrouter.ai/api/v1/chat/completions",
-                headers={"Authorization": f"Bearer {API_KEY}",
-                         "Content-Type": "application/json"},
-                json={"model": model,
-                      "messages": [{"role": "user", "content": prompt}],
-                      "max_tokens": OPENROUTER_MAX_TOKENS},
-                timeout=(15, OPENROUTER_TIMEOUT)
-            )
-            if response.status_code != 200:
-                errors.append(f"{model}: HTTP {response.status_code}")
-                if response.status_code in (401, 402, 403):
-                    break
-                continue
-            choice = response.json()["choices"][0]
-            content = choice["message"].get("content")
-            if choice.get("finish_reason") != "stop":
-                errors.append(f"{model}: Incomplete response ({choice.get('finish_reason')})")
-                continue
-            if not isinstance(content, str) or not content.strip():
-                errors.append(f"{model}: Empty or invalid response")
-                continue
-            print(f"OpenRouter generation successful: {model}")
-            return content.strip()
-        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
-            errors.append(f"{model}: {type(error).__name__}")
-    raise RuntimeError("OpenRouter generation failed: " + "; ".join(errors))
-
 # --- Section splitting ---
 def split_sections(text: str):
     import re
@@ -182,13 +131,13 @@ tag1, tag2, tag3
 # --- Semantic similarity ---
 def evaluate_semantic_similarity(reference_text, generated_text):
     if not reference_text or not generated_text:
-        return 0.0
+        return None
     try:
         P, R, F1 = bert_score([generated_text], [reference_text], lang="en", verbose=False)
         return round(F1.mean().item(), 4)
     except Exception as e:
         print(f"⚠️ BERTScore failed: {e}")
-        return 0.0
+        return None
 
 # --- Transcription ---
 def generate_transcript(video_id, video_path, title):
@@ -197,22 +146,21 @@ def generate_transcript(video_id, video_path, title):
         model = get_whisper_model()
         result = model.transcribe(video_path)
         text = result.get("text", "").strip()
-        db = sqlite3.connect(DATABASE)
-        db.execute("UPDATE videos SET transcrib=? WHERE id=?", (text, video_id))
-        db.commit()
-        db.close()
+        if not text:
+            raise ValueError("Empty transcript")
+        with closing(sqlite3.connect(DATABASE)) as db, db:
+            db.execute("UPDATE videos SET transcrib=? WHERE id=?", (text, video_id))
         return text
     except Exception as e:
         print(f"❌ Whisper error: {e}")
-        return None
+        raise
 
 # --- Lecture summarization ---
 def generate_summary(video_id, original_title, text):
     import re
     print(f"Summarizing lecture: {original_title}")
     if not text or not text.strip():
-        print("Summarization failed: Empty transcript")
-        return
+        raise ValueError("Empty transcript")
 
     chunk_size = 200000
     overlap = 300
@@ -261,12 +209,14 @@ Use this exact output format:
         title_to_save = final_title or original_title
         notes, cheatsheet, interview_qas, mcqs, tags = generate_study_materials(summary_text)
         similarity = evaluate_semantic_similarity(text, summary_text)
+        if similarity is None:
+            raise RuntimeError("BERTScore evaluation failed")
 
         db = sqlite3.connect(DATABASE)
         try:
             db.execute(
                 """UPDATE videos SET description=?, title=?, notes=?,
-                cheatsheet=?, interview_qas=?, mcqs=?, tags=?, bertscore=?
+                cheatsheet=?, interview_qas=?, mcqs=?, tags=?, bertscore=?, status='completed'
                 WHERE id=?""",
                 (summary_text, title_to_save, notes, cheatsheet,
                  interview_qas, mcqs, tags, similarity, video_id)
@@ -276,13 +226,24 @@ Use this exact output format:
             db.close()
         print(f"Summary and study materials saved for '{title_to_save}'.")
     except Exception as error:
-        print(f"Lecture processing failed: {error}")
+        raise RuntimeError(
+            f"Lecture summarization failed: {error}"
+        ) from error
 
 # --- Background processing ---
+def set_processing_status(video_id, status):
+    with closing(sqlite3.connect(DATABASE, timeout=10)) as db, db:
+        db.execute("UPDATE videos SET status=? WHERE id=?", (status, video_id))
+
+
 def background_transcribe_and_summarize(video_id, video_path, title):
-    text = generate_transcript(video_id, video_path, title)
-    if text:
+    try:
+        set_processing_status(video_id, "processing")
+        text = generate_transcript(video_id, video_path, title)
         generate_summary(video_id, title, text)
+    except Exception as error:
+        print(f"Lecture processing failed: {type(error).__name__}: {error}")
+        set_processing_status(video_id, "failed")
 
 # --- Markdown + math ---
 def _preserve_tex_delimiters(md_text: str) -> str:
