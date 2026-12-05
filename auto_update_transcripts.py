@@ -5,6 +5,10 @@ import time
 import requests
 import whisper
 from bert_score import score as bert_score
+from dotenv import load_dotenv
+
+# Modified to load local environment configuration.
+load_dotenv()
 
 # --- Configuration ---
 DATABASE = "database.db"
