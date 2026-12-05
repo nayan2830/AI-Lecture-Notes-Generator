@@ -33,7 +33,7 @@
 
     <!-- --------------search -->
 
-    <form method="GET" action="/" class="search-container">
+    <form method="GET" action="{{ url_for('index') }}" class="search-container">
       <input type="text" name="q" value="{{ q }}" placeholder="Search videos..." class="search-input">
       <button type="submit" class="search-button">Search</button>
     </form>
@@ -48,13 +48,15 @@
         <div class="thumbnail-wrapper">
           <video preload="metadata" poster="{{ url_for('static', filename='thumbs/' + video['poster']) }}"
             class="video-thumb">
-            <source src="{{ url_for('static', filename='videos/' + video['filename']) }}" type="video/mp4" />
+            <source src="{{ url_for('static', filename='videos/' + video['filename']) }}"  />
             Your browser does not support the video tag.
           </video>
         </div>
 
         <div class="video-info">
           <h2 class="video-title">{{ video['title'] if video['title'] else 'Not available' }}</h2>
+          <p>Processing status: {{ video.status }}</p>
+          {% if video.status in ('queued', 'processing') %}<p>Refresh to check progress.</p>{% elif video.status == 'failed' %}<p>Processing failed. Use the recovery utility.</p>{% endif %}
 
           {% if video['bertscore'] %}
           <p class="bertscore-display"> Semantic Similarity:
@@ -96,7 +98,8 @@
 
           <form action="{{ url_for('delete_video', video_id=video['id']) }}" method="POST"
             onsubmit="return confirm('Delete this video?');">
-            <button class="btn-delete" type="submit">🗑 Delete</button>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn-delete" type="submit" {% if video.status in ('queued', 'processing') %}disabled{% endif %}>🗑 Delete</button>
           </form>
 
         </div>

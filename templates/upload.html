@@ -179,16 +179,18 @@
             {% endwith %}
 
             <form method="POST" enctype="multipart/form-data">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <div class="form-group">
                     <label for="title">Video Title:</label>
-                    <input type="text" id="title" name="title" required>
+                    <input type="text" id="title" name="title" maxlength="200" required>
                 </div>
                 
                 <div class="form-group">
-                    <label for="video">Video File (.mp4):</label>
-                    <input type="file" id="video" name="video" accept="video/mp4" required>
+                    <label for="video">Video File (MP4, MOV, AVI, MKV, M4V):</label>
+                    <input type="file" id="video" name="video" accept=".mp4,.mov,.avi,.mkv,.m4v" required>
                 </div>
 
+                <p>Maximum request size: {{ upload_max_mb }} MiB. Browser playback depends on codec support.</p>
                 <button type="submit" class="btn-submit">Upload</button>
             </form>
         </div>

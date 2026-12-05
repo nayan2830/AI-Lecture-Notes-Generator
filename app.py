@@ -1,5 +1,11 @@
 # Modified: secure configuration and configurable OpenRouter integration.
 import os
+import re
+import math
+import secrets
+import hmac
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 import sqlite3
 from contextlib import closing
 import threading
@@ -7,23 +13,33 @@ import cv2
 import uuid
 import whisper
 import markdown
-from flask import Flask, render_template, g, request, redirect, flash
-from werkzeug.utils import secure_filename
-from bert_score import score as bert_score
+import bleach
+from flask import Flask, render_template, g, request, redirect, flash, session, abort, url_for
+from bert_score import BERTScorer
 from dotenv import load_dotenv
 
-load_dotenv()
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
+from openrouter_client import call_openrouter, OPENROUTER_MODEL
 
 # --- Configuration ---
 app = Flask(__name__)
-DATABASE = 'database.db'
+DATABASE = str(BASE_DIR / 'database.db')
+UPLOAD_MAX_MB = int(os.getenv('UPLOAD_MAX_MB', '500'))
+if UPLOAD_MAX_MB <= 0:
+    raise ValueError('UPLOAD_MAX_MB must be positive')
+app.config['MAX_CONTENT_LENGTH'] = UPLOAD_MAX_MB * 1024 * 1024
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+_executor = ThreadPoolExecutor(max_workers=1)
+_scorer = None
+_score_lock = threading.Lock()
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY')
 if not app.config['SECRET_KEY']:
     raise RuntimeError('SECRET_KEY is missing from environment')
-from openrouter_client import call_openrouter, OPENROUTER_MODEL
 # Folders
-app.config['UPLOAD_FOLDER_VIDEOS'] = 'static/videos'
-app.config['UPLOAD_FOLDER_THUMBS'] = 'static/thumbs'
+app.config['UPLOAD_FOLDER_VIDEOS'] = str(BASE_DIR / 'static/videos')
+app.config['UPLOAD_FOLDER_THUMBS'] = str(BASE_DIR / 'static/thumbs')
 ALLOWED_EXTENSIONS = {'mp4', 'mov', 'avi', 'mkv', 'm4v'}
 
 os.makedirs(app.config['UPLOAD_FOLDER_VIDEOS'], exist_ok=True)
@@ -51,8 +67,7 @@ def generate_thumbnail(video_in_path, thumb_out_path):
         vid_cap = cv2.VideoCapture(video_in_path)
         success, image = vid_cap.read()
         if success:
-            cv2.imwrite(thumb_out_path, image)
-            return True
+            return bool(cv2.imwrite(thumb_out_path, image))
         return False
     finally:
         if 'vid_cap' in locals():
@@ -77,18 +92,14 @@ def close_connection(exception):
     if db:
         db.close()
 
-# --- OpenRouter API integration ---
 # --- Section splitting ---
 def split_sections(text: str):
-    import re
-    pattern = (
-        r"###\s*1️⃣.*?\n(.*?)"
-        r"###\s*2️⃣.*?\n(.*?)"
-        r"###\s*3️⃣.*?\n(.*?)"
-        r"###\s*4️⃣.*?\n(.*?)"
-        r"###\s*5️⃣.*?\n(.*)"
-    )
-    match = re.search(pattern, text, flags=re.DOTALL)
+    headings = ("NOTES", "CHEATSHEET", "INTERVIEW Q&A", "MCQS", "TAGS")
+    pattern = r"\A\s*" + "".join(
+        rf"^###\s*{i}[\ufe0f\u20e3]*[.)]?\s+{re.escape(heading)}[ \t]*\r?\n(.*?)"
+        for i, heading in enumerate(headings, 1)
+    ) + r"\Z"
+    match = re.search(pattern, text, flags=re.DOTALL | re.MULTILINE | re.IGNORECASE)
     if not match:
         raise ValueError("Generated material does not contain the required five sections")
     sections = tuple(group.strip() for group in match.groups())
@@ -108,19 +119,19 @@ questions with four options and answers, and up to five comma-separated tags.
 Use simple English and Markdown. Maintain factual accuracy. Do not invent
 unsupported information. Complete all five sections using these exact headings:
 
-### 1️⃣ NOTES
+### 1. NOTES
 ...content...
 
-### 2️⃣ CHEATSHEET
+### 2. CHEATSHEET
 ...content...
 
-### 3️⃣ INTERVIEW Q&A
+### 3. INTERVIEW Q&A
 ...content...
 
-### 4️⃣ MCQS
+### 4. MCQS
 ...content...
 
-### 5️⃣ TAGS
+### 5. TAGS
 tag1, tag2, tag3
 
 ----- Lecture Summary -----
@@ -133,14 +144,19 @@ def evaluate_semantic_similarity(reference_text, generated_text):
     if not reference_text or not generated_text:
         return None
     try:
-        P, R, F1 = bert_score([generated_text], [reference_text], lang="en", verbose=False)
-        return round(F1.mean().item(), 4)
+        global _scorer
+        with _score_lock:
+            if _scorer is None:
+                _scorer = BERTScorer(lang="en")
+            _, _, f1 = _scorer.score([generated_text], [reference_text])
+        value = f1.mean().item()
+        return round(value, 4) if math.isfinite(value) else None
     except Exception as e:
         print(f"⚠️ BERTScore failed: {e}")
         return None
 
 # --- Transcription ---
-def generate_transcript(video_id, video_path, title):
+def generate_transcript(video_id, video_path):
     print("🎤 Transcribing using Whisper..." )
     try:
         model = get_whisper_model()
@@ -157,7 +173,6 @@ def generate_transcript(video_id, video_path, title):
 
 # --- Lecture summarization ---
 def generate_summary(video_id, original_title, text):
-    import re
     print(f"Summarizing lecture: {original_title}")
     if not text or not text.strip():
         raise ValueError("Empty transcript")
@@ -239,7 +254,7 @@ def set_processing_status(video_id, status):
 def background_transcribe_and_summarize(video_id, video_path, title):
     try:
         set_processing_status(video_id, "processing")
-        text = generate_transcript(video_id, video_path, title)
+        text = generate_transcript(video_id, video_path)
         generate_summary(video_id, title, text)
     except Exception as error:
         print(f"Lecture processing failed: {type(error).__name__}: {error}")
@@ -253,12 +268,44 @@ def _preserve_tex_delimiters(md_text: str) -> str:
     md_text = md_text.replace("\\(", "$").replace("\\)", "$")
     return md_text
 
-# --- Routes ---
-# @app.route('/')
-# def index():
-#     videos = query_db("SELECT * FROM videos ORDER BY title")
-#     return render_template("index.html", videos=videos)
+# --- Request protection and rendering ---
+@app.context_processor
+def form_context():
+    if 'csrf_token' not in session:
+        session['csrf_token'] = secrets.token_urlsafe(32)
+    return {'csrf_token': session['csrf_token'], 'upload_max_mb': UPLOAD_MAX_MB}
 
+@app.before_request
+def protect_post():
+    if request.method == 'POST':
+        expected = session.get('csrf_token', '')
+        supplied = request.form.get('csrf_token', '')
+        if not expected or not hmac.compare_digest(expected.encode(), supplied.encode()):
+            abort(400, 'Invalid or missing CSRF token')
+
+@app.errorhandler(413)
+def upload_too_large(error):
+    return f'Upload exceeds the {UPLOAD_MAX_MB} MiB request limit.', 413
+
+
+def sanitize_html(html):
+    return bleach.clean(html, tags={'p','br','hr','h1','h2','h3','h4','h5','h6',
+        'strong','em','b','i','ul','ol','li','pre','code','blockquote','table',
+        'thead','tbody','tr','th','td','a','del','sup','sub'},
+        attributes={'a':['href','title'], 'code':['class'], 'ol':['start']},
+        protocols={'http','https','mailto'}, strip=True)
+
+
+def remove_media(folder, filename):
+    if not filename:
+        return
+    root = Path(folder).resolve()
+    path = (root / filename).resolve()
+    if path.parent != root:
+        raise ValueError('Invalid media path')
+    path.unlink(missing_ok=True)
+
+# --- Routes ---
 @app.route('/video/<int:video_id>')
 def video_page(video_id):
     video = query_db("SELECT * FROM videos WHERE id=?", [video_id], one=True)
@@ -270,26 +317,33 @@ def video_page(video_id):
     for f in md_fields:
         raw_md = video[f] or ""
         prepared_md = _preserve_tex_delimiters(raw_md)
-        rendered[f] = markdown.markdown(prepared_md, extensions=["fenced_code","tables","sane_lists"], output_format="html5")
+        rendered[f] = sanitize_html(markdown.markdown(prepared_md, extensions=["fenced_code","tables","sane_lists"], output_format="html5"))
     return render_template("video.html", video=video, notes_html=rendered["notes"], cheatsheet_html=rendered["cheatsheet"], interview_qas_html=rendered["interview_qas"], mcqs_html=rendered["mcqs"])
 
 @app.route('/delete/<int:video_id>', methods=['POST'])
 def delete_video(video_id):
     db = get_db()
-    video = query_db("SELECT filename, poster FROM videos WHERE id=?", [video_id], one=True)
+    video = query_db("SELECT filename, poster, status FROM videos WHERE id=?", [video_id], one=True)
     if video:
-        if video["filename"]:
-            path = os.path.join(app.config['UPLOAD_FOLDER_VIDEOS'], video["filename"])
-            if os.path.exists(path):
-                os.remove(path)
-        if video["poster"]:
-            path = os.path.join(app.config['UPLOAD_FOLDER_THUMBS'], video["poster"])
-            if os.path.exists(path):
-                os.remove(path)
-        db.execute("DELETE FROM videos WHERE id=?", (video_id,))
-        db.commit()
-        flash("Video deleted.")
-    return redirect('/')
+        if video['status'] in ('queued', 'processing'):
+            flash('Cannot delete a lecture while processing is pending.')
+            return redirect(url_for('index'))
+        try:
+            db.execute("DELETE FROM videos WHERE id=?", (video_id,))
+            db.commit()
+        except sqlite3.Error:
+            db.rollback()
+            app.logger.exception('Database deletion failed')
+            flash('Could not delete lecture.')
+            return redirect(url_for('index'))
+        try:
+            remove_media(app.config['UPLOAD_FOLDER_VIDEOS'], video['filename'])
+            remove_media(app.config['UPLOAD_FOLDER_THUMBS'], video['poster'])
+            flash('Video deleted.')
+        except (OSError, ValueError):
+            app.logger.exception('Media cleanup failed')
+            flash('Lecture deleted, but media cleanup requires attention.')
+    return redirect(url_for('index'))
 
 @app.route('/')
 def index():
@@ -310,29 +364,45 @@ def index():
 @app.route('/upload', methods=['GET','POST'])
 def upload_file():
     if request.method == 'POST':
-        title = request.form.get("title")
-        video_file = request.files.get("video")
-        if not title or not video_file or not video_file.filename:
-            flash("Title and video file are required.")
-            return redirect(request.url)
+        title = request.form.get('title', '').strip()
+        video_file = request.files.get('video')
+        if not title or len(title) > 200 or not video_file or not video_file.filename:
+            flash('A title of 1–200 characters and a video are required.')
+            return redirect(url_for('upload_file'))
         if not allowed_file(video_file.filename):
-            flash("Invalid file type.")
-            return redirect(request.url)
-        original_filename = secure_filename(video_file.filename)
-        ext = os.path.splitext(original_filename)[1]
-        video_filename = f"{uuid.uuid4()}{ext}"
+            flash('Invalid file type.')
+            return redirect(url_for('upload_file'))
+        ext = '.' + video_file.filename.rsplit('.', 1)[1].lower()
+        video_filename = f'{uuid.uuid4()}{ext}'
+        thumb_filename = f'{uuid.uuid4()}.jpg'
         video_path = os.path.join(app.config['UPLOAD_FOLDER_VIDEOS'], video_filename)
-        video_file.save(video_path)
-        thumb_filename = f"{uuid.uuid4()}.jpg"
         thumb_path = os.path.join(app.config['UPLOAD_FOLDER_THUMBS'], thumb_filename)
-        generate_thumbnail(video_path, thumb_path)
         db = get_db()
-        cursor = db.execute("INSERT INTO videos (title, filename, poster, description, transcrib) VALUES (?, ?, ?, ?, ?)", (title, video_filename, thumb_filename, None, None))
-        db.commit()
-        video_id = cursor.lastrowid
-        threading.Thread(target=background_transcribe_and_summarize, args=(video_id, video_path, title), daemon=True).start()
-        flash("Processing started.")
-        return redirect('/')
+        try:
+            video_file.save(video_path)
+            if not generate_thumbnail(video_path, thumb_path):
+                raise ValueError('Video cannot be decoded or thumbnail cannot be created.')
+            cursor = db.execute("INSERT INTO videos (title, filename, poster) VALUES (?, ?, ?)",
+                                (title, video_filename, thumb_filename))
+            video_id = cursor.lastrowid
+            db.commit()
+        except Exception:
+            db.rollback()
+            app.logger.exception('Upload failed')
+            for path in (video_path, thumb_path):
+                try:
+                    Path(path).unlink(missing_ok=True)
+                except OSError:
+                    app.logger.exception('Upload cleanup failed')
+            flash('Upload failed. Check the video format and try again.')
+            return redirect(url_for('upload_file'))
+        try:
+            _executor.submit(background_transcribe_and_summarize, video_id, video_path, title)
+            flash('Lecture queued for processing.')
+        except RuntimeError:
+            set_processing_status(video_id, 'failed')
+            flash('Processing could not start. Run the recovery utility.')
+        return redirect(url_for('index'))
     return render_template("upload.html")
 
 # --- Run App ---

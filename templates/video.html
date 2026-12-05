@@ -442,8 +442,10 @@
   <!-- 📌 HEADER -->
   <div class="page-header">
     <h1>📚 {{ video.title }}</h1>
+          <p>Processing status: {{ video.status }}</p>
+          {% if video.status in ('queued', 'processing') %}<p>Refresh to check progress.</p>{% elif video.status == 'failed' %}<p>Processing failed. Use the recovery utility.</p>{% endif %}
     <div class="breadcrumb">
-      <a href="/">← Back to Videos</a>
+      <a href="{{ url_for('index') }}">← Back to Videos</a>
     </div>
   </div>
 
@@ -452,7 +454,7 @@
 
     <!-- 🎬 VIDEO PLAYER -->
     <div class="video-container">
-      <video controls src="/static/videos/{{ video.filename }}" preload="metadata"></video>
+      <video controls src="{{ url_for('static', filename='videos/' + video.filename) }}" preload="metadata"></video>
     </div>
 
     <!-- 📝 CONTENT SECTIONS -->
@@ -490,9 +492,10 @@
 
     <!-- 🎮 ACTION BUTTONS -->
     <div class="actions">
-      <a href="/" class="btn btn-back">← Back to Library</a>
-      <form method="post" action="/delete/{{ video.id }}" style="flex: 1;">
-        <button type="submit" class="btn btn-delete" style="width: 100%; margin: 0;">
+      <a href="{{ url_for('index') }}" class="btn btn-back">← Back to Library</a>
+      <form method="post" action="{{ url_for('delete_video', video_id=video.id) }}" style="flex: 1;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-delete" {% if video.status in ('queued', 'processing') %}disabled{% endif %} style="width: 100%; margin: 0;">
           🗑️ Delete Video
         </button>
       </form>
