@@ -2,35 +2,35 @@
 # with the original application database schema.
 
 import sqlite3
+from pathlib import Path
+from contextlib import closing
 
-DB_FILE = 'database.db'
+DB_FILE = str(Path(__file__).resolve().parent / 'database.db')
 
 
 def init_db():
-    conn = sqlite3.connect(DB_FILE)
-    cursor = conn.cursor()
+    with closing(sqlite3.connect(DB_FILE)) as conn, conn:
+        cursor = conn.cursor()
 
-    # Main table for videos
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS videos (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title TEXT,
-        filename TEXT,
-        poster TEXT,
-        description TEXT,
-        transcrib TEXT,
-        notes TEXT,
-        cheatsheet TEXT,
-        interview_qas TEXT,
-        mcqs TEXT,
-        bertscore REAL,
-        tags TEXT,
-        status TEXT DEFAULT 'queued'
-    )
-    """)
+        # Main table for videos
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS videos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT,
+            filename TEXT,
+            poster TEXT,
+            description TEXT,
+            transcrib TEXT,
+            notes TEXT,
+            cheatsheet TEXT,
+            interview_qas TEXT,
+            mcqs TEXT,
+            bertscore REAL,
+            tags TEXT,
+            status TEXT DEFAULT 'queued'
+        )
+        """)
 
-    conn.commit()
-    conn.close()
 
     print(f"Database initialized: {DB_FILE}")
 

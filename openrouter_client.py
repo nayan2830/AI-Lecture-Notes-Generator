@@ -1,9 +1,10 @@
 # Shared OpenRouter configuration and request handling.
 import os
+from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parent / ".env")
 
 API_KEY = os.getenv("API_KEY")
 OPENROUTER_MODEL = os.getenv(
@@ -57,4 +58,3 @@ def call_openrouter(prompt):
         except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
             errors.append(f"{model}: {type(error).__name__}")
     raise RuntimeError("OpenRouter generation failed: " + "; ".join(errors))
-

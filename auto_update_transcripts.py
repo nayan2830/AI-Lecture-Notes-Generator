@@ -1,6 +1,7 @@
 # Modified: reuse the main pipeline to repair incomplete lecture records.
 # Run with the Flask server stopped to avoid competing processing jobs.
 import sqlite3
+import math
 from contextlib import closing
 from pathlib import Path
 from app import (DATABASE, app, background_transcribe_and_summarize,
@@ -22,9 +23,9 @@ def process_video(video):
             generate_summary(video_id, video['title'], text)
         else:
             score = video['bertscore']
-            if score is None:
+            if score is None or not math.isfinite(score):
                 score = evaluate_semantic_similarity(text, video['description'])
-            if score is None:
+            if score is None or not math.isfinite(score):
                 raise RuntimeError('BERTScore evaluation failed')
             with closing(sqlite3.connect(DATABASE)) as db, db:
                 db.execute("UPDATE videos SET bertscore=?, status='completed' WHERE id=?", (score, video_id))
@@ -46,7 +47,7 @@ def main():
         videos = db.execute('SELECT * FROM videos').fetchall()
     missing = [v for v in videos if not (v['transcrib'] or '').strip()
                or any(not (v[f] or '').strip() for f in MATERIAL_FIELDS)
-               or v['bertscore'] is None or v['status'] != 'completed']
+               or v['bertscore'] is None or not math.isfinite(v['bertscore']) or v['status'] != 'completed']
     if not missing:
         print('No incomplete lecture records found.')
         return 0
