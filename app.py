@@ -1,3 +1,4 @@
+# Modified: secure configuration and configurable OpenRouter integration.
 import os
 import sqlite3
 import threading
@@ -16,14 +17,18 @@ load_dotenv()
 # --- Configuration ---
 app = Flask(__name__)
 DATABASE = 'database.db'
-
-# Modified to require a securely configured session secret.
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY')
-
 if not app.config['SECRET_KEY']:
-    raise RuntimeError("SECRET_KEY is missing from environment")
-
+    raise RuntimeError('SECRET_KEY is missing from environment')
 API_KEY = os.getenv("API_KEY")
+OPENROUTER_MODEL = os.getenv(
+    "OPENROUTER_MODEL", "baidu/ernie-5.5-flash-preview:free"
+).strip()
+OPENROUTER_FALLBACK_MODEL = os.getenv("OPENROUTER_FALLBACK_MODEL", "").strip()
+OPENROUTER_MAX_TOKENS = int(os.getenv("OPENROUTER_MAX_TOKENS", "8192"))
+OPENROUTER_TIMEOUT = int(os.getenv("OPENROUTER_TIMEOUT", "180"))
+if OPENROUTER_MAX_TOKENS <= 0 or OPENROUTER_TIMEOUT <= 0:
+    raise ValueError("OpenRouter token limit and timeout must be positive")
 # Folders
 app.config['UPLOAD_FOLDER_VIDEOS'] = 'static/videos'
 app.config['UPLOAD_FOLDER_THUMBS'] = 'static/thumbs'
@@ -80,10 +85,53 @@ def close_connection(exception):
     if db:
         db.close()
 
+# --- OpenRouter API integration ---
+def call_openrouter(prompt):
+    if not API_KEY:
+        raise RuntimeError("OpenRouter API key is missing")
+
+    models = [OPENROUTER_MODEL]
+    if OPENROUTER_FALLBACK_MODEL and OPENROUTER_FALLBACK_MODEL not in models:
+        models.append(OPENROUTER_FALLBACK_MODEL)
+
+    errors = []
+    for model in models:
+        if not model.endswith(":free"):
+            errors.append(f"{model}: Non-free model rejected")
+            continue
+        try:
+            print(f"Requesting OpenRouter model: {model}")
+            response = requests.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={"Authorization": f"Bearer {API_KEY}",
+                         "Content-Type": "application/json"},
+                json={"model": model,
+                      "messages": [{"role": "user", "content": prompt}],
+                      "max_tokens": OPENROUTER_MAX_TOKENS},
+                timeout=(15, OPENROUTER_TIMEOUT)
+            )
+            if response.status_code != 200:
+                errors.append(f"{model}: HTTP {response.status_code}")
+                if response.status_code in (401, 402, 403):
+                    break
+                continue
+            choice = response.json()["choices"][0]
+            content = choice["message"].get("content")
+            if choice.get("finish_reason") != "stop":
+                errors.append(f"{model}: Incomplete response ({choice.get('finish_reason')})")
+                continue
+            if not isinstance(content, str) or not content.strip():
+                errors.append(f"{model}: Empty or invalid response")
+                continue
+            print(f"OpenRouter generation successful: {model}")
+            return content.strip()
+        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+            errors.append(f"{model}: {type(error).__name__}")
+    raise RuntimeError("OpenRouter generation failed: " + "; ".join(errors))
+
 # --- Section splitting ---
 def split_sections(text: str):
     import re
-    # Use a slightly more flexible regex (handling optional spaces/newlines)
     pattern = (
         r"###\s*1️⃣.*?\n(.*?)"
         r"###\s*2️⃣.*?\n(.*?)"
@@ -91,31 +139,25 @@ def split_sections(text: str):
         r"###\s*4️⃣.*?\n(.*?)"
         r"###\s*5️⃣.*?\n(.*)"
     )
-    try:
-        match = re.search(pattern, text, flags=re.DOTALL)
-        if match:
-            return tuple(group.strip() for group in match.groups())
-        else:
-            # Fallback: If regex fails, put everything in Notes and leave others empty
-            # so the app doesn't crash
-            print("⚠️ Regex match failed. Dumping text to notes.")
-            return (text, "", "", "", "")
-    except Exception as e:
-        print(f"❌ Error splitting sections: {e}")
-        return (text, "", "", "", "")
+    match = re.search(pattern, text, flags=re.DOTALL)
+    if not match:
+        raise ValueError("Generated material does not contain the required five sections")
+    sections = tuple(group.strip() for group in match.groups())
+    if not all(sections):
+        raise ValueError("One or more learning material sections are empty")
+    return sections
 
 # --- Study materials ---
 def generate_study_materials(summary_text):
-    url = "https://openrouter.ai/api/v1/chat/completions"
+    if not summary_text or not summary_text.strip():
+        raise ValueError("Lecture summary is empty")
     prompt = f"""
-I am currently working on summarizing a specific topic. I want you to generate the following: 
-1️⃣ structured notes in bullet, descreption format to cover all important aspects of the topic, 
-2️⃣ a short exam revision cheat-sheet, 
-3️⃣ Frequently asked interview questions with answers, 
-4️⃣ Multiple-choice questions (MCQs) with answers,
-5️⃣ a list of maximum 5 highly relevant topic tags or categories (comma-separated, no numbering).
-
-Here is the required output structure:
+You are an educational material generation assistant.
+Based on the lecture summary, generate structured notes, a short exam
+revision cheatsheet, interview questions with answers, multiple-choice
+questions with four options and answers, and up to five comma-separated tags.
+Use simple English and Markdown. Maintain factual accuracy. Do not invent
+unsupported information. Complete all five sections using these exact headings:
 
 ### 1️⃣ NOTES
 ...content...
@@ -130,29 +172,12 @@ Here is the required output structure:
 ...content...
 
 ### 5️⃣ TAGS
-tag1, tag2, tag3, ...
+tag1, tag2, tag3
 
-Analyze the summary carefully and generate all five sections.
-
------ Summary -----
+----- Lecture Summary -----
 {summary_text}
 """
-
-    body = {"model": "x-ai/grok-4.1-fast:free", "messages": [{"role": "user", "content": prompt}]}
-    
-    try:
-        response = requests.post(url, json=body, headers={"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"})
-        if response.status_code != 200:
-            print("❌ Study material generation failed:", response.text)
-            # FIX: Must return 5 Nones, not 4
-            return None, None, None, None, None
-        
-        content = response.json()["choices"][0]["message"]["content"]
-        return split_sections(content)
-    except Exception as e:
-        print(f"❌ Request failed: {e}")
-        # FIX: Must return 5 Nones
-        return None, None, None, None, None
+    return split_sections(call_openrouter(prompt))
 
 # --- Semantic similarity ---
 def evaluate_semantic_similarity(reference_text, generated_text):
@@ -181,93 +206,77 @@ def generate_transcript(video_id, video_path, title):
         print(f"❌ Whisper error: {e}")
         return None
 
-# --- Grok summarization ---
+# --- Lecture summarization ---
 def generate_summary(video_id, original_title, text):
-    print(f"📑 Summarizing '{original_title}' using Grok...")
-    url = "https://openrouter.ai/api/v1/chat/completions"
+    import re
+    print(f"Summarizing lecture: {original_title}")
+    if not text or not text.strip():
+        print("Summarization failed: Empty transcript")
+        return
 
     chunk_size = 200000
     overlap = 300
-    chunks, start = [], 0
+    chunks = []
+    start = 0
     while start < len(text):
-        end = start + chunk_size
+        end = min(start + chunk_size, len(text))
         chunks.append(text[start:end])
+        if end == len(text):
+            break
         start = end - overlap
 
-    summaries, final_title = [], None
-    for idx, chunk in enumerate(chunks):
-        prompt = f"""
-You are a world-class summarization engine.
-
-Task:
-1. Generate a clear, concise summary of the transcript chunk.
-2. Generate a short, accurate title for the content.
-3. Keep summaries tight; remove filler speech.
-
-Return format:
+    summaries = []
+    final_title = None
+    try:
+        for idx, chunk in enumerate(chunks):
+            prompt = f"""
+You are an educational summarization assistant.
+Generate a clear, accurate summary and a short title.
+Remove filler speech and repetition. Preserve definitions, formulas and
+examples. Do not invent unsupported information.
+Use this exact output format:
 
 ### TITLE:
 <one-line title>
 
 ### SUMMARY:
-<paragraph summary>
+<lecture summary>
 
---- Transcript chunk {idx+1} ---
+--- Transcript chunk {idx + 1} ---
 {chunk}
 """
-        body = {"model": "x-ai/grok-4.1-fast:free", "messages": [{"role": "user", "content": prompt}]}
-        try:
-            response = requests.post(url, json=body, headers={"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"}, timeout=60)
-            if response.status_code != 200:
-                print(f"Grok summarization error (chunk {idx+1}):", response.text)
-                continue
-            content = response.json()["choices"][0]["message"]["content"]
-            summaries.append(content)
-            
+            content = call_openrouter(prompt)
+            match = re.search(r"### TITLE:\s*(.*?)\s*### SUMMARY:\s*(.*)",
+                              content, flags=re.DOTALL)
+            if not match:
+                raise ValueError(f"Invalid summary format in chunk {idx + 1}")
+            title, summary = (group.strip() for group in match.groups())
+            if not title or not summary:
+                raise ValueError(f"Incomplete summary in chunk {idx + 1}")
             if final_title is None:
-                import re
-                match = re.search(r"### TITLE:\s*(.*)", content)
-                if match:
-                    final_title = match.group(1).strip()
-        except Exception as e:
-            print(f"❌ Error contacting Grok (chunk {idx+1}):", e)
-            continue
+                final_title = title
+            summaries.append(summary)
 
-    summary_text = "\n\n".join(summaries)
-    title_to_save = final_title if final_title else original_title
-
-    # --- FIX: Unpacking and DB Handling ---
-    try:
-        db = sqlite3.connect(DATABASE)
-        
-        # Update description first
-        db.execute("UPDATE videos SET description=?, title=? WHERE id=?", (summary_text, title_to_save, video_id))
-        
-        # Generate materials
+        summary_text = "\n\n".join(summaries)
+        title_to_save = final_title or original_title
         notes, cheatsheet, interview_qas, mcqs, tags = generate_study_materials(summary_text)
-        
-        # Handle case where generation failed (None returned)
-        if notes is None: 
-            notes, cheatsheet, interview_qas, mcqs, tags = "", "", "", "", ""
-
-        db.execute(
-            "UPDATE videos SET notes=?, cheatsheet=?, interview_qas=?, mcqs=?, tags=? WHERE id=?",
-            (notes, cheatsheet, interview_qas, mcqs, tags, video_id)
-        )
-
-        # Calculate Similarity
         similarity = evaluate_semantic_similarity(text, summary_text)
-        db.execute("UPDATE videos SET bertscore=? WHERE id=?", (similarity, video_id))
-        
-        db.commit()
-        print(f"📚 Grok summary + title + study materials saved for '{title_to_save}'.")
-    except Exception as e:
-        print(f"❌ Database update failed: {e}")
-    finally:
-        # Ensure DB closes even if an error happens
-        if 'db' in locals():
+
+        db = sqlite3.connect(DATABASE)
+        try:
+            db.execute(
+                """UPDATE videos SET description=?, title=?, notes=?,
+                cheatsheet=?, interview_qas=?, mcqs=?, tags=?, bertscore=?
+                WHERE id=?""",
+                (summary_text, title_to_save, notes, cheatsheet,
+                 interview_qas, mcqs, tags, similarity, video_id)
+            )
+            db.commit()
+        finally:
             db.close()
-    print(f"📚 Grok summary + title + study materials saved for '{title_to_save}'.")
+        print(f"Summary and study materials saved for '{title_to_save}'.")
+    except Exception as error:
+        print(f"Lecture processing failed: {error}")
 
 # --- Background processing ---
 def background_transcribe_and_summarize(video_id, video_path, title):
