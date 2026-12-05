@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>{{ title or "Catalog Z Videos" }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/templatemo-style.css') }}">
+</head>
+<body>
+  <header class="tm-header">
+    <h1>Catalog Z — Video Gallery</h1>
+  </header>
+  <main class="container mt-4">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
