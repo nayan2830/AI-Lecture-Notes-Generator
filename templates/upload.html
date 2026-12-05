@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Upload New Video</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+
+    <style>
+        /* --- Page Layout --- */
+        body {
+            font-family: "Inter", "Open Sans", Arial, sans-serif;
+            background-color: #f0f2f5;
+            color: #111;
+            margin: 0;
+            padding: 0;
+            position: relative;
+        }
+
+        .site-header {
+            text-align: center;
+            padding: 50px 20px 20px;
+            position: relative;
+        }
+
+        /* --- ✕ Back Button --- */
+        .btn-back {
+            position: absolute;
+            top: 20px;
+            right: 25px;
+            background: #FF006B;
+            color: #fff;
+            font-weight: 800;
+            font-size: 1rem;
+            border: 3px solid #000;
+            border-radius: 0;
+            padding: 6px 14px;
+            cursor: pointer;
+            text-decoration: none;
+            transition: background-color 0.2s ease;
+        }
+
+        .btn-back:hover {
+            background: #d4005b;
+        }
+
+        .site-header h1 {
+            font-size: 2.5rem;
+            font-weight: 800;
+            color: #000;
+            margin-bottom: 8px;
+        }
+
+        .subtitle {
+            color: #555;
+            font-size: 1rem;
+        }
+
+        /* --- Upload Form Card --- */
+        .upload-form {
+            background: #fff; /* Plain white background */
+            border: 3px solid #000;
+            border-radius: 0;
+            max-width: 700px;
+            margin: 60px auto;
+            padding: 40px 50px;
+            position: relative;
+            text-align: left;
+        }
+
+        /* --- Heading --- */
+        .upload-form h1 {
+            text-align: center;
+            color: #000;
+            font-size: 2rem;
+            font-weight: 800;
+            margin-bottom: 40px;
+        }
+
+        /* --- Form Elements --- */
+        .form-group {
+            margin-bottom: 25px;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 10px;
+            font-weight: 700;
+            color: #000;
+        }
+
+        .form-group input[type="text"],
+        .form-group input[type="file"] {
+            width: 100%;
+            padding: 10px 12px;
+            border: 2px solid #000;
+            border-radius: 0;
+            font-size: 1rem;
+            box-sizing: border-box;
+            background: #fff;
+            color: #111;
+        }
+
+        .form-group input[type="file"] {
+            padding: 6px;
+        }
+
+        /* --- Upload Button --- */
+        .btn-submit {
+            width: 100%;
+            padding: 14px 0;
+            background: #FF006B;
+            color: #fff;
+            font-weight: 800;
+            font-size: 1.1rem;
+            border: 3px solid #000;
+            border-radius: 0;
+            cursor: pointer;
+            transition: background-color 0.2s ease;
+        }
+
+        .btn-submit:hover {
+            background: #d4005b;
+        }
+
+        /* --- Flash Messages --- */
+        .flash-messages {
+            list-style: none;
+            padding: 0;
+            margin: 0 0 25px 0;
+        }
+
+        .flash-messages li {
+            padding: 15px;
+            background: #d1e7dd;
+            color: #0f5132;
+            border: 2px solid #000;
+            border-radius: 0;
+            text-align: center;
+            font-weight: 600;
+        }
+
+        /* --- Responsive --- */
+        @media (max-width: 600px) {
+            .upload-form {
+                padding: 30px 20px;
+            }
+            .upload-form h1 {
+                font-size: 1.7rem;
+            }
+            .btn-back {
+                top: 15px;
+                right: 15px;
+                padding: 5px 10px;
+                font-size: 0.9rem;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <header class="site-header">
+        <a href="{{ url_for('index') }}" class="btn-back">✕ Back</a>
+        <h1>Upload a New Video</h1>
+        <p class="subtitle">Add your latest creation to the gallery</p>
+    </header>
+
+    <main>
+        <div class="upload-form">
+
+            {% with messages = get_flashed_messages() %}
+                {% if messages %}
+                    <ul class="flash-messages">
+                    {% for message in messages %}
+                        <li>{{ message }}</li>
+                    {% endfor %}
+                    </ul>
+                {% endif %}
+            {% endwith %}
+
+            <form method="POST" enctype="multipart/form-data">
+                <div class="form-group">
+                    <label for="title">Video Title:</label>
+                    <input type="text" id="title" name="title" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="video">Video File (.mp4):</label>
+                    <input type="file" id="video" name="video" accept="video/mp4" required>
+                </div>
+
+                <button type="submit" class="btn-submit">Upload</button>
+            </form>
+        </div>
+    </main>
+</body>
+</html>
