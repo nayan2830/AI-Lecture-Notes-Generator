@@ -12,7 +12,8 @@ Upload a lecture recording to generate a transcript, descriptive title, summary,
 - Generate structured notes, cheatsheets, interview Q&A, MCQs and topic tags.
 - Evaluate transcript-to-summary semantic similarity using BERTScore.
 - Search the lecture library by title or topic tags.
-- Process uploads in a background thread and record processing status in SQLite.
+- Process uploads through a single-worker executor and display processing status from SQLite.
+- Enforce request-size and title limits, validate video decoding, protect POST forms with CSRF tokens and sanitize generated HTML.
 - Recover incomplete lectures using a standalone repair utility, reusing saved transcripts where possible.
 - Delete lectures together with their associated media files.
 
@@ -24,7 +25,7 @@ flowchart TD
     F --> T[Jinja2 templates]
     F --> D[(SQLite database)]
     F --> M[Local video and thumbnail storage]
-    F --> B[Background processing thread]
+    F --> B[Single-worker executor]
     B --> W[Whisper Base]
     W --> D
     B --> O[Shared OpenRouter client]
@@ -41,9 +42,10 @@ The application uses a modular monolithic architecture. Flask handles requests, 
 
 ```mermaid
 flowchart TD
-    A[Upload lecture] --> B[Save video and create thumbnail]
+    A[Validate upload request] --> B[Save video and validate thumbnail]
     B --> C[Create queued database record]
-    C --> D[Set status to processing]
+    C --> Q[Single-worker queue]
+    Q --> D[Set status to processing]
     D --> E[Whisper transcription]
     E --> F[Save transcript]
     F --> G[Generate title and summary]
@@ -74,7 +76,7 @@ Long transcripts are split into chunks of up to 200,000 characters with a 300-ch
 | Semantic evaluation | BERTScore, RoBERTa-large |
 | Media processing | OpenCV, FFmpeg |
 | ML runtime | PyTorch, Transformers |
-| Content rendering | Markdown |
+| Content rendering | Markdown, Bleach 6.2.0 |
 | Configuration | python-dotenv |
 | Environment management | Conda |
 
@@ -164,6 +166,7 @@ Open `.env` locally. Replace the secret placeholder with the generated value and
 | `OPENROUTER_FALLBACK_MODEL` | Optional alternative free model; empty by default |
 | `OPENROUTER_MAX_TOKENS` | `8192` |
 | `OPENROUTER_TIMEOUT` | `180` seconds (read timeout) |
+| `UPLOAD_MAX_MB` | `500` MiB maximum HTTP request size, including multipart overhead |
 
 The client rejects model IDs that do not end in `:free`. Model availability and provider limits can change; verify availability before selecting an alternative. A separate Hugging Face hosted inference API key is no longer required. Initial local model downloads may still use Hugging Face infrastructure.
 
@@ -182,11 +185,11 @@ The initialization script creates the expected schema for a fresh database. It i
 
 ## Usage
 
-1. Open the upload page and enter a lecture title.
+1. Open the upload page and enter a lecture title (1–200 characters after trimming).
 2. Select a supported lecture video and submit the form.
 3. Allow the background processing pipeline to finish; refresh the library as needed.
 4. Open the lecture to review the video and generated learning materials.
-5. Search by title or tags, or delete a lecture when no longer needed.
+5. Search by title or tags, or delete a completed or failed lecture when no longer needed. Queued and processing lectures cannot be deleted through the application.
 
 Supported file extensions: `.mp4`, `.mov`, `.avi`, `.mkv`, `.m4v`. Actual decoding depends on available codecs and the media file's validity.
 
@@ -256,6 +259,23 @@ Manual development tests and temporary-database tests were performed on Windows.
 | SQLite integrity | `ok` |
 | Recovered lecture browser review | Passed in manual testing |
 
+### Phase 12 regression verification
+
+The following checks were executed locally after the security and reliability changes. Automated checks were run as PowerShell-fed Python scripts, not as a committed test suite.
+
+| Category | Passed | Failed |
+| --- | ---: | ---: |
+| Security and HTML sanitization | 17 | 0 |
+| Input validation and deletion | 13 | 0 |
+| Simulated executor scheduling | 5 | 0 |
+| AI section parsing | 4 | 0 |
+| Mocked BERTScore reuse | 5 | 0 |
+| Simulated failure and recovery | 12 | 0 |
+| Manual browser regression | 20 | 0 |
+| Total | 76 | 0 |
+
+A new live upload completed with all seven text fields populated, a BERTScore F1 of 0.8072, and both media files present. The original recovered lecture remained intact; SQLite integrity was `ok` and the repair utility found no incomplete records. The new lecture generated 8,058 transcript characters, 2,095 summary characters, 2,301 notes characters, 447 cheatsheet characters, 827 interview Q&A characters, 771 MCQ characters and 54 tag characters. These are individual observations, not a quality benchmark.
+
 ### Example recovered lecture
 
 **Array Basics: Definition, Properties, and Indexing**
@@ -278,19 +298,19 @@ An earlier application test recorded BERTScore F1 of 0.8066. These individual ob
 
 - Whisper transcription runs locally, but transcript text and generated summaries are sent to OpenRouter for content generation. Only upload content you are authorized to process externally.
 - Free-tier model availability, rate limits and response formatting can cause generation failures. One actual failure was recovered manually; its original cause was not established.
-- Background threads are not durable jobs. Unexpected shutdown recovery and uninterrupted successful processing through the updated upload pipeline have not yet been fully verified.
-- The application has no user authentication or per-user access control. Upload validation is extension-based; generated HTML sanitization and CSRF protection require further review before deployment.
+- The single-worker executor limits concurrent processing within one process; its queue is in memory and is not bounded or durable. Unexpected shutdown recovery has not been tested; run the repair utility with Flask stopped. BERTScore is initialized lazily and reused within the process.
+- The application has no user authentication or per-user access control. Uploads are checked for extension and successful frame decoding/thumbnail creation, not full video or audio validity. Session-based CSRF checks and allowlist HTML sanitization passed selected tests, but do not constitute a comprehensive security audit. File cleanup after database deletion is best effort; filesystem errors may leave orphaned media.
 - Long videos and model inference can require substantial memory, disk space and processing time. AI-generated content may contain errors and should be reviewed.
 - BERTScore is a semantic similarity measure, not a guarantee of correctness. Evaluation uses English configuration.
 - The current UI has a missing stylesheet and favicon; a redesign is planned. The Flask development server is intended for local testing, not production deployment.
 
 ## Future improvements
 
-- Responsive interface with visible processing status and recovery feedback.
+- Responsive interface with automatic status refresh and improved recovery feedback.
 - Durable job queue, controlled retries and restart recovery.
-- Authentication, upload validation and safe rendering for deployment.
+- Authentication, stronger media validation, bounded queue and additional browser security review for deployment.
 - Timestamped transcripts, multilingual evaluation and slide/diagram extraction.
-- Automated regression tests and systematic quality and performance evaluation.
+- Persist a repeatable automated regression suite and conduct systematic quality and performance evaluation.
 
 ## Attribution and License
 
