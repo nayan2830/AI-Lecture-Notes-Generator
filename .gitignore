@@ -1,0 +1,58 @@
+# Python cache and compiled files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual and Conda environments
+.venv/
+venv/
+env/
+.conda/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Local SQLite databases
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Uploaded and generated media
+static/videos/*
+!static/videos/.gitkeep
+static/thumbs/*
+!static/thumbs/.gitkeep
+*.wav
+
+# AI model weights and cache
+*.pt
+*.pth
+*.onnx
+*.safetensors
+.cache/
+
+# Testing and coverage
+.coverage
+htmlcov/
+
+# IDE configuration
+.vscode/
+.idea/
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Unused project file
+/links.txt
