@@ -16,7 +16,13 @@ load_dotenv()
 # --- Configuration ---
 app = Flask(__name__)
 DATABASE = 'database.db'
-app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'a_strong_random_default_key_for_dev')
+
+# Modified to require a securely configured session secret.
+app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY')
+
+if not app.config['SECRET_KEY']:
+    raise RuntimeError("SECRET_KEY is missing from environment")
+
 API_KEY = os.getenv("API_KEY")
 # Folders
 app.config['UPLOAD_FOLDER_VIDEOS'] = 'static/videos'
@@ -361,4 +367,4 @@ def upload_file():
 
 # --- Run App ---
 if __name__ == '__main__':
-    app.run(debug=True)
+    app.run(debug=False)
