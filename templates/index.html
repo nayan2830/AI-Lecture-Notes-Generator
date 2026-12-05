@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title> Video Analysis </title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+
+<body>
+  <header class="site-header">
+    <h1>My Lectures</h1>
+    <p class="subtitle">Designed to make educational lectures more accessible and engaging.
+      It provides a central place where teachers can upload their recorded lectures and students can easily explore,
+      review, and understand the content.</p>
+  </header>
+
+  <main class="main-content">
+    <div class="header-actions">
+      <a href="{{ url_for('upload_file') }}" class="btn-upload">+ Upload New Video</a>
+    </div>
+
+    {% with messages = get_flashed_messages() %}
+    {% if messages %}
+    <ul class="flash-messages">
+      {% for message in messages %}
+      <li>{{ message }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% endwith %}
+
+    <!-- --------------search -->
+
+    <form method="GET" action="/" class="search-container">
+      <input type="text" name="q" value="{{ q }}" placeholder="Search videos..." class="search-input">
+      <button type="submit" class="search-button">Search</button>
+    </form>
+
+
+
+    <!-- video list -->
+
+    <section class="video-grid">
+      {% for video in videos %}
+      <div class="video-card">
+        <div class="thumbnail-wrapper">
+          <video preload="metadata" poster="{{ url_for('static', filename='thumbs/' + video['poster']) }}"
+            class="video-thumb">
+            <source src="{{ url_for('static', filename='videos/' + video['filename']) }}" type="video/mp4" />
+            Your browser does not support the video tag.
+          </video>
+        </div>
+
+        <div class="video-info">
+          <h2 class="video-title">{{ video['title'] if video['title'] else 'Not available' }}</h2>
+
+          {% if video['bertscore'] %}
+          <p class="bertscore-display"> Semantic Similarity:
+            <strong>{{ "%.2f"|format(video['bertscore'] * 100) }}%</strong>
+          </p>
+          {% endif %}
+
+
+          {% if video['description'] %}
+          <div class="description-box">
+            {% set short_desc = video['description'][:120] + ('...' if video['description']|length > 120 else '') %}
+            <p>{{ short_desc }}</p>
+            {% if video['description']|length > 120 %}
+            <button class="btn-readmore" data-description="{{ video['description'] }}">Read more</button>
+            {% endif %}
+          </div>
+
+          {% if video.tags %}
+          <div class="tag-chip-container">
+            {% for tag in video.tags.split(',') %}
+            <span class="tag-chip" data-tag="{{ tag.strip() }}">{{ tag.strip() }}</span>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+
+
+          <br>
+
+          {% endif %}
+          <!-- 🎬 Show Transcript Button -->
+          <button class="btn-transcript" data-transcript="{{ video['transcrib'] if video['transcrib'] else '' }}">
+            Show Transcript
+          </button>
+
+          <a href="{{ url_for('video_page', video_id=video['id']) }}" class="btn-study">
+            📚 Study Material
+          </a>
+
+          <form action="{{ url_for('delete_video', video_id=video['id']) }}" method="POST"
+            onsubmit="return confirm('Delete this video?');">
+            <button class="btn-delete" type="submit">🗑 Delete</button>
+          </form>
+
+        </div>
+      </div>
+      {% else %}
+      <p class="no-videos">No videos found. Why not upload one?</p>
+      {% endfor %}
+    </section>
+  </main>
+
+  <!-- 📜 Transcript Modal -->
+  <div class="transcript-modal" id="transcriptModal">
+    <div class="transcript-content">
+      <button class="close-btn" id="closeModal">✕</button>
+      <h3>Transcript</h3>
+      <p id="transcriptText"></p>
+    </div>
+  </div>
+  <!-- 📝 Description Modal -->
+  <div class="description-modal" id="descriptionModal">
+    <div class="description-content">
+      <button class="close-btn" id="closeDescription">✕</button>
+      <h3>Description</h3>
+      <p id="descriptionText"></p>
+    </div>
+  </div>
+
+  <script>
+
+    document.addEventListener("DOMContentLoaded", () => {
+      const tags = document.querySelectorAll(".tag-chip");
+      const colors = [
+        '#fca5a5', // red
+        '#bbf7d0', // green
+        '#93c5fd', // blue
+        '#fef9c3', // yellow
+        '#e9d5ff', // purple
+        '#fde68a', // amber
+        '#a5f3fc', // cyan
+        '#ffc9de', // pink
+        '#d9f99d', // lime
+        '#c7d2fe', // indigo
+        '#ffedd5', // orange
+        '#fcd5ce', // coral
+        '#d8f3dc', // mint
+        '#e0def4', // lavender
+        '#ffe4e6', // rose
+        '#fef2f2'  // light red
+      ];
+
+      tags.forEach(tag => {
+        const text = tag.dataset.tag;
+        let hash = 0;
+        for (let i = 0; i < text.length; i++) {
+          hash += text.charCodeAt(i);
+        }
+        const colorIndex = hash % colors.length;
+        tag.style.backgroundColor = colors[colorIndex];
+      });
+    });
+
+    document.addEventListener("DOMContentLoaded", () => {
+      /* ========================================
+         🎨 1. Assign unique pastel color per card
+      ========================================= */
+      const cards = document.querySelectorAll(".video-card");
+
+      cards.forEach(card => {
+        const titleEl = card.querySelector(".video-title");
+        const title = titleEl ? titleEl.textContent.trim() : "default";
+
+        let hash = 0;
+        for (let i = 0; i < title.length; i++) {
+          hash = title.charCodeAt(i) + ((hash << 5) - hash);
+        }
+
+        const hue = Math.abs(hash) % 360;
+        const pastelColor = `hsl(${hue}, 100%, 85%)`;
+        card.style.backgroundColor = pastelColor;
+        const borderColor = `hsl(${hue}, 80%, 45%)`;
+        const thumb = card.querySelector(".thumbnail-wrapper");
+        if (thumb) thumb.style.borderColor = borderColor;
+      });
+
+      /* ========================================
+         🎥 2. Enable fullscreen video playback
+      ========================================= */
+      const videos = document.querySelectorAll(".video-thumb");
+
+      videos.forEach(video => {
+        video.addEventListener("click", async () => {
+          try {
+            if (video.requestFullscreen) await video.requestFullscreen();
+            else if (video.webkitRequestFullscreen) await video.webkitRequestFullscreen();
+            else if (video.msRequestFullscreen) await video.msRequestFullscreen();
+
+            video.setAttribute("controls", true);
+            await video.play();
+
+            const exitHandler = () => {
+              if (!document.fullscreenElement &&
+                !document.webkitFullscreenElement &&
+                !document.msFullscreenElement) {
+                video.pause();
+                video.removeAttribute("controls");
+                video.currentTime = 0;
+                document.removeEventListener("fullscreenchange", exitHandler);
+                document.removeEventListener("webkitfullscreenchange", exitHandler);
+              }
+            };
+
+            document.addEventListener("fullscreenchange", exitHandler);
+            document.addEventListener("webkitfullscreenchange", exitHandler);
+          } catch (err) {
+            console.error("Fullscreen failed:", err);
+          }
+        });
+      });
+
+      /* ========================================
+         📝 3. Transcript Popup Functionality
+      ========================================= */
+      const modal = document.getElementById("transcriptModal");
+      const transcriptText = document.getElementById("transcriptText");
+      const closeModal = document.getElementById("closeModal");
+
+      document.querySelectorAll(".btn-transcript").forEach(button => {
+        button.addEventListener("click", () => {
+          const transcript = button.dataset.transcript.trim();
+          transcriptText.textContent = transcript ? transcript : "Transcript not available.";
+          modal.style.display = "flex";
+        });
+      });
+
+      closeModal.addEventListener("click", () => {
+        modal.style.display = "none";
+      });
+
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) modal.style.display = "none";
+      });
+    });
+
+    /* ========================================
+   📄 4. Description Popup Functionality
+========================================= */
+    const descModal = document.getElementById("descriptionModal");
+    const descText = document.getElementById("descriptionText");
+    const closeDesc = document.getElementById("closeDescription");
+
+    document.querySelectorAll(".btn-readmore").forEach(button => {
+      button.addEventListener("click", () => {
+        const fullDesc = button.dataset.description.trim();
+        descText.textContent = fullDesc ? fullDesc : "No description available.";
+        descModal.style.display = "flex";
+      });
+    });
+
+    closeDesc.addEventListener("click", () => {
+      descModal.style.display = "none";
+    });
+
+    descModal.addEventListener("click", (e) => {
+      if (e.target === descModal) descModal.style.display = "none";
+    });
+
+  </script>
+</body>
+
+</html>
