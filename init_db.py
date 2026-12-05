@@ -1,6 +1,10 @@
+# Modified to align the database initialization
+# with the original application database schema.
+
 import sqlite3
 
-DB_FILE = 'database.db'  # matches your Flask app
+DB_FILE = 'database.db'
+
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
@@ -19,13 +23,17 @@ def init_db():
         cheatsheet TEXT,
         interview_qas TEXT,
         mcqs TEXT,
-        bertscore REAL
+        bertscore REAL,
+        tags TEXT,
+        status TEXT DEFAULT 'queued'
     )
     """)
 
     conn.commit()
     conn.close()
+
     print(f"Database initialized: {DB_FILE}")
+
 
 if __name__ == "__main__":
     init_db()
