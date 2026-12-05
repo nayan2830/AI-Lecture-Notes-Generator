@@ -1,14 +1,14 @@
-# Modified to support cross-platform environment creation.
+# Modified to provide a portable Python environment.
+# FFmpeg must be installed separately and available on PATH.
 
 name: ai-lecture-notes
 
 channels:
-  - conda-forge
+  - defaults
   - nodefaults
 
 dependencies:
   - python=3.11
   - pip
-  - ffmpeg
   - pip:
       - -r requirements.txt
