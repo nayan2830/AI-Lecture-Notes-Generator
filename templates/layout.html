@@ -1,17 +1,82 @@
+{% from '_components.html' import icon %}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="no-js">
 <head>
   <meta charset="UTF-8">
-  <title>{{ title or "Catalog Z Videos" }}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/templatemo-style.css') }}">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="VideoLearn – AI Lecture Notes Generator">
+  <title>{% block title %}Library{% endblock %} · VideoLearn</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/favicon.svg') }}">
+  {# Runs before first paint: marks JS support and applies the saved (or system) theme without a flash. #}
+  <script>
+    (function () {
+      var d = document.documentElement, t = null;
+      d.classList.remove('no-js'); d.classList.add('js');
+      try { t = localStorage.getItem('videolearn-theme'); } catch (e) {}
+      if (t !== 'light' && t !== 'dark') {
+        t = (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+      }
+      d.setAttribute('data-theme', t);
+    })();
+  </script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  {% block head %}{% endblock %}
 </head>
-<body>
-  <header class="tm-header">
-    <h1>Catalog Z — Video Gallery</h1>
+<body class="page-{{ request.endpoint or 'page' }}">
+  {% include '_icons.html' %}
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="topbar__inner glass">
+      <a class="brand" href="{{ url_for('index') }}" aria-label="VideoLearn – AI Lecture Notes Generator, home">
+        <img class="brand__logo" src="{{ url_for('static', filename='images/logo.svg') }}" alt="" width="36" height="36">
+        <span class="brand__text">
+          <span class="brand__name">VideoLearn</span>
+          <span class="brand__sub">AI Lecture Notes Generator</span>
+        </span>
+      </a>
+      <nav class="topnav" aria-label="Primary">
+        <a class="topnav__link" href="{{ url_for('index') }}"{% if request.endpoint in ('index', 'video_page') %} aria-current="page"{% endif %}>{{ icon('library') }}<span>Lecture Library</span></a>
+        <a class="topnav__link" href="{{ url_for('upload_file') }}"{% if request.endpoint == 'upload_file' %} aria-current="page"{% endif %}>{{ icon('upload') }}<span>Upload Lecture</span></a>
+      </nav>
+      <button type="button" class="icon-btn js-theme-toggle" aria-label="Switch to dark theme" title="Toggle light / dark theme">
+        {{ icon('moon', 'theme-icon theme-icon--moon') }}{{ icon('sun', 'theme-icon theme-icon--sun') }}
+      </button>
+    </div>
   </header>
-  <main class="container mt-4">
+
+  {# Bottom tab bar replaces the top links on phones #}
+  <nav class="tabbar glass" aria-label="Primary (mobile)">
+    <a class="tabbar__link" href="{{ url_for('index') }}"{% if request.endpoint in ('index', 'video_page') %} aria-current="page"{% endif %}>{{ icon('library') }}<span>Library</span></a>
+    <a class="tabbar__link" href="{{ url_for('upload_file') }}"{% if request.endpoint == 'upload_file' %} aria-current="page"{% endif %}>{{ icon('upload') }}<span>Upload</span></a>
+  </nav>
+
+  <main id="main" class="container" tabindex="-1">
+    {% with messages = get_flashed_messages() %}
+    {% if messages %}
+    <div class="flashes" aria-label="Notifications">
+      {% for message in messages %}
+        {% set m = message | lower %}
+        {% if m.startswith('video deleted') or m.startswith('lecture queued') %}{% set tone = 'success' %}
+        {% elif 'media cleanup' in m %}{% set tone = 'warning' %}
+        {% elif 'fail' in m or 'cannot' in m or 'could not' in m or 'invalid' in m or 'not found' in m or 'required' in m or 'exceed' in m %}{% set tone = 'error' %}
+        {% else %}{% set tone = 'info' %}{% endif %}
+        <div class="flash flash--{{ tone }}" role="{{ 'alert' if tone in ('error', 'warning') else 'status' }}"{% if tone == 'success' %} data-autohide="true"{% endif %}>
+          {{ icon('check-circle' if tone == 'success' else ('info' if tone == 'info' else 'alert-circle')) }}
+          <p class="flash__text">{{ message }}</p>
+          <button type="button" class="flash__close js-flash-close" aria-label="Dismiss notification">{{ icon('x') }}</button>
+        </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% endwith %}
+
     {% block content %}{% endblock %}
   </main>
+
+  {% block dialogs %}{% endblock %}
+  <script src="{{ url_for('static', filename='js/main.js') }}" defer></script>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

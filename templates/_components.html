@@ -1,0 +1,68 @@
+{# Reusable Jinja macros for VideoLearn. Import with:  {% from '_components.html' import icon, status_badge %} #}
+
+{% macro icon(name, cls='') -%}
+<svg class="icon {{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"></use></svg>
+{%- endmacro %}
+
+{# Processing status badge. Status values: queued | processing | completed | failed #}
+{% macro status_badge(status) -%}
+  {%- if status == 'queued' -%}
+  <span class="badge badge--queued">{{ icon('clock') }}<span>Queued</span></span>
+  {%- elif status == 'processing' -%}
+  <span class="badge badge--processing">{{ icon('spinner', 'spin') }}<span>Processing</span></span>
+  {%- elif status == 'completed' -%}
+  <span class="badge badge--completed">{{ icon('check-circle') }}<span>Completed</span></span>
+  {%- elif status == 'failed' -%}
+  <span class="badge badge--failed">{{ icon('alert-circle') }}<span>Failed</span></span>
+  {%- else -%}
+  <span class="badge badge--unknown">{{ icon('info') }}<span>{{ status or 'Unknown' }}</span></span>
+  {%- endif -%}
+{%- endmacro %}
+
+{# BERTScore F1 shown as "Semantic Similarity". Renders nothing when the score is missing (0 is valid). #}
+{% macro score_meter(video, compact=False) -%}
+  {%- if video['bertscore'] is not none -%}
+  {%- set pct = video['bertscore'] * 100 -%}
+  {%- set width = [0, [pct, 100] | min] | max -%}
+  <div class="score{% if compact %} score--compact{% endif %}">
+    <div class="score__head">
+      <span class="score__label">Semantic Similarity <span class="muted">(BERTScore F1)</span></span>
+      <span class="score__value">{{ '%.1f' | format(pct) }}%</span>
+      <span class="tip">
+        <button type="button" class="tip__btn" aria-label="About Semantic Similarity" aria-describedby="tip-score-{{ video['id'] }}" aria-expanded="false">{{ icon('info') }}</button>
+        <span role="tooltip" class="tip__body" id="tip-score-{{ video['id'] }}">BERTScore F1 measures semantic similarity between the generated summary and the lecture transcript used as the reference. It does not measure factual correctness.</span>
+      </span>
+    </div>
+    <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ '%.1f' | format(width) }}" aria-label="Semantic similarity (BERTScore F1)">
+      <span class="meter__fill" style="width: {{ '%.1f' | format(width) }}%"></span>
+    </div>
+  </div>
+  {%- endif -%}
+{%- endmacro %}
+
+{# Delete confirmation dialog – include once per page that has .js-delete-form forms #}
+{% macro delete_dialog() -%}
+<dialog class="modal modal--sm" id="confirm-delete-dialog" aria-labelledby="confirm-delete-title" aria-describedby="confirm-delete-text">
+  <div class="modal__panel">
+    <div class="modal__icon modal__icon--danger">{{ icon('trash') }}</div>
+    <h2 class="modal__title" id="confirm-delete-title">Delete this lecture?</h2>
+    <p class="modal__lead" id="confirm-delete-text">“<strong class="js-delete-name">This lecture</strong>” and its video, thumbnail, transcript and study materials will be permanently removed. This cannot be undone.</p>
+    <div class="modal__actions">
+      <button type="button" class="btn btn-glass js-dialog-close" autofocus>Cancel</button>
+      <button type="button" class="btn btn-danger js-delete-confirm">{{ icon('trash') }}<span>Delete lecture</span></button>
+    </div>
+  </div>
+</dialog>
+{%- endmacro %}
+
+{# Delete form with the existing POST route, CSRF token and active-lecture protection #}
+{% macro delete_form(video, csrf, label='Delete', cls='btn btn-ghost-danger') -%}
+  {%- set busy = video['status'] in ('queued', 'processing') -%}
+  <form class="js-delete-form" action="{{ url_for('delete_video', video_id=video['id']) }}" method="POST" data-title="{{ video['title'] or 'Untitled lecture' }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <button type="submit" class="{{ cls }}"{% if busy %} disabled aria-describedby="del-hint-{{ video['id'] }}"{% endif %}>{{ icon('trash') }}<span>{{ label }}</span></button>
+  </form>
+  {%- if busy %}
+  <p class="hint hint--lock" id="del-hint-{{ video['id'] }}">{{ icon('lock') }}<span>Deletion is unavailable while the lecture is {{ video['status'] }}.</span></p>
+  {%- endif -%}
+{%- endmacro %}
