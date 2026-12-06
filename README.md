@@ -1,11 +1,15 @@
-# AI Lecture Notes Generator
+# VideoLearn — AI Lecture Notes Generator
 
 A Flask-based application that converts lecture videos into structured learning materials using local speech recognition and AI-assisted content generation.
 
 Upload a lecture recording to generate a transcript, descriptive title, summary, detailed notes, cheatsheet, interview questions, multiple-choice questions and topic tags. Generated content is stored locally for later review.
 
+![VideoLearn dashboard in light mode](img/screenshots/dashboard-light.png)
+
 ## Features
 
+- Responsive, iOS-inspired Liquid Glass interface with light and dark themes.
+- Drag-and-drop upload, searchable lecture cards, status badges and a tabbed study workspace.
 - Upload and play lecture videos; automatically generate thumbnail previews.
 - Transcribe speech locally using OpenAI Whisper Base.
 - Generate summaries and descriptive titles using OpenRouter.
@@ -17,12 +21,63 @@ Upload a lecture recording to generate a transcript, descriptive title, summary,
 - Recover incomplete lectures using a standalone repair utility, reusing saved transcripts where possible.
 - Delete lectures together with their associated media files.
 
+## Application screenshots
+
+### Lecture library — dark mode
+
+![Dark dashboard](img/screenshots/dashboard-dark.png)
+
+### Upload interface
+
+![Drag-and-drop upload](img/screenshots/upload-interface.png)
+
+### Study workspace
+
+**Summary**
+
+![Summary](img/screenshots/study-summary.png)
+
+**Study notes**
+
+![Study notes](img/screenshots/study-notes.png)
+
+**Cheatsheet**
+
+![Cheatsheet](img/screenshots/study-cheatsheet.png)
+
+**Interview Q&A**
+
+![Interview Q&A](img/screenshots/study-interview-qa.png)
+
+**MCQs**
+
+![MCQs](img/screenshots/study-mcqs.png)
+
+**Transcript**
+
+![Transcript](img/screenshots/study-transcript.png)
+
+### Mobile interface
+
+| Lecture library | Study workspace (1) | Study workspace (2) |
+| --- | --- | --- |
+| ![Mobile dashboard](img/screenshots/mobile-dashboard.png) | ![Mobile workspace 1](img/screenshots/mobile-study-workspace1.png) | ![Mobile workspace 2](img/screenshots/mobile-study-workspace2.png) |
+
+## Frontend architecture
+
+The interface uses shared Jinja2 layouts, reusable component macros and local SVG icons. CSS custom properties define colors, spacing, radii, blur and motion. Vanilla JavaScript handles theme switching, dashboard dialogs, upload interactions and study tabs. Theme preference is stored in browser `localStorage` under `videolearn-theme`.
+
+The dashboard supports title/tag search, status indicators and video previews. The upload page supports file browsing and drag-and-drop with client-side validation alongside server validation. The study workspace combines the video player with six content tabs. The redesign preserves existing Flask routes, database schema and AI processing logic.
+
+MathJax 3.2.2 is loaded from jsDelivr on the study page; the former GitHub-markdown CSS CDN dependency has been removed. See [frontend integration notes](FRONTEND_REDESIGN_NOTES.md).
+
 ## System architecture
 
 ```mermaid
 flowchart TD
     U[User browser] --> F[Flask application]
     F --> T[Jinja2 templates]
+    T --> UI[Local CSS, JavaScript and SVG assets]
     F --> D[(SQLite database)]
     F --> M[Local video and thumbnail storage]
     F --> B[Single-worker executor]
@@ -69,7 +124,8 @@ Long transcripts are split into chunks of up to 200,000 characters with a 300-ch
 | --- | --- |
 | Language | Python 3.11 |
 | Backend | Flask 3.1.2, Werkzeug |
-| Frontend | HTML, CSS, JavaScript, Jinja2 |
+| Frontend | HTML, CSS, vanilla JavaScript, Jinja2; Liquid Glass design |
+| Formula rendering | MathJax 3.2.2 (CDN) |
 | Database | SQLite |
 | Speech recognition | OpenAI Whisper Base |
 | Content generation | OpenRouter, `baidu/ernie-5.5-flash-preview:free` |
@@ -94,17 +150,30 @@ AI-Lecture-Notes-Generator/
 ├── .gitignore                   # Excludes secrets and runtime artifacts
 ├── LICENSE                      # Apache 2.0 license
 ├── README.md                    # Project documentation
+├── FRONTEND_REDESIGN_NOTES.md    # Frontend integration notes
 ├── img/
 │   ├── processing_pipeline.png  # Original project diagram
-│   └── system_architecture.png   # Original project diagram
+│   ├── system_architecture.png   # Original project diagram
+│   └── screenshots/             # 12 application screenshots
 ├── static/
+│   ├── css/style.css             # Shared design system
+│   ├── js/
+│   │   ├── main.js               # Shared interactions and theme
+│   │   ├── dashboard.js          # Library interactions
+│   │   ├── upload.js             # Upload interactions
+│   │   └── study.js              # Study workspace tabs
+│   ├── images/
+│   │   ├── logo.svg
+│   │   └── favicon.svg
 │   ├── thumbs/                  # Generated thumbnails
 │   └── videos/                  # Uploaded videos
 └── templates/
     ├── layout.html              # Base layout
     ├── index.html               # Lecture library and search
     ├── upload.html              # Lecture upload form
-    └── video.html               # Learning material viewer
+    ├── video.html               # Learning material viewer
+    ├── _components.html         # Reusable macros
+    └── _icons.html              # SVG icon sprite
 ```
 
 The `.env` file, `database.db`, uploaded videos, generated thumbnails and model caches are local runtime artifacts and are not committed. The original diagrams are retained for reference; the Mermaid diagrams above describe the updated implementation.
@@ -186,9 +255,9 @@ The initialization script creates the expected schema for a fresh database. It i
 ## Usage
 
 1. Open the upload page and enter a lecture title (1–200 characters after trimming).
-2. Select a supported lecture video and submit the form.
+2. Browse for a supported lecture video or drag it into the upload area, then submit the form.
 3. Allow the background processing pipeline to finish; refresh the library as needed.
-4. Open the lecture to review the video and generated learning materials.
+4. Open the lecture to review the video, summary, notes, cheatsheet, interview Q&A, MCQs and transcript using the study tabs.
 5. Search by title or tags, or delete a completed or failed lecture when no longer needed. Queued and processing lectures cannot be deleted through the application.
 
 Supported file extensions: `.mp4`, `.mov`, `.avi`, `.mkv`, `.m4v`. Actual decoding depends on available codecs and the media file's validity.
@@ -276,6 +345,36 @@ The following checks were executed locally after the security and reliability ch
 
 A new live upload completed with all seven text fields populated, a BERTScore F1 of 0.8072, and both media files present. The original recovered lecture remained intact; SQLite integrity was `ok` and the repair utility found no incomplete records. The new lecture generated 8,058 transcript characters, 2,095 summary characters, 2,301 notes characters, 447 cheatsheet characters, 827 interview Q&A characters, 771 MCQ characters and 54 tag characters. These are individual observations, not a quality benchmark.
 
+### Phase 15 — Frontend integration and regression verification
+
+The redesigned interface was tested locally with the existing backend and real AI pipeline. The following checks were reported as passed:
+
+| Category | Passed | Failed |
+| --- | ---: | ---: |
+| Dashboard, theme, responsive layout, study workspace and upload validation | 32 | 0 |
+| Live upload and AI generation | 20 | 0 |
+| Rendered pages, CSRF, static assets, sanitization and database checks | 24 | 0 |
+| Phase 15 subtotal | 76 | 0 |
+| Cumulative Phase 12 and Phase 15 check executions | 152 | 0 |
+
+These counts combine manual and scripted checks, including repeated regression checks; they are not a committed automated test suite or a measure of exhaustive coverage. The frontend redesign was assisted by Claude, which separately reported 69 Chromium browser checks using stubbed AI libraries and a sanitization stand-in. Those checks are excluded from the local total.
+
+The final live upload generated the following results:
+
+| Output | Recorded result |
+| --- | ---: |
+| Transcript | 7,345 characters |
+| Summary | 2,099 characters |
+| Notes | 1,550 characters |
+| Cheatsheet | 382 characters |
+| Interview Q&A | 788 characters |
+| MCQs | 848 characters |
+| Tags | 71 characters |
+| BERTScore F1 | 0.8061 |
+| Final status | Completed |
+
+All three lecture records were completed with their videos and thumbnails present. SQLite integrity was `ok`, the repair utility found no incomplete records, and dependency and compilation checks passed. The same sample lecture was reused for these regression runs; results are not independent quality benchmarks.
+
 ### Example recovered lecture
 
 **Array Basics: Definition, Properties, and Indexing**
@@ -302,11 +401,14 @@ An earlier application test recorded BERTScore F1 of 0.8066. These individual ob
 - The application has no user authentication or per-user access control. Uploads are checked for extension and successful frame decoding/thumbnail creation, not full video or audio validity. Session-based CSRF checks and allowlist HTML sanitization passed selected tests, but do not constitute a comprehensive security audit. File cleanup after database deletion is best effort; filesystem errors may leave orphaned media.
 - Long videos and model inference can require substantial memory, disk space and processing time. AI-generated content may contain errors and should be reviewed.
 - BERTScore is a semantic similarity measure, not a guarantee of correctness. Evaluation uses English configuration.
-- The current UI has a missing stylesheet and favicon; a redesign is planned. The Flask development server is intended for local testing, not production deployment.
+- Status refresh is manual. Uploads use a normal form POST with an uploading indicator, not byte-level progress. MCQs are rendered learning materials, not an interactive scored quiz.
+- Native Safari and Firefox compatibility, screen-reader accessibility and MathJax formula rendering have not been verified. Mobile layout was checked using browser emulation. If MathJax cannot load, formulas remain as plain text.
+- The Flask development server is intended for local testing, not production deployment.
 
 ## Future improvements
 
-- Responsive interface with automatic status refresh and improved recovery feedback.
+- Automatic status refresh, improved recovery feedback and byte-level upload progress.
+- Broader browser and accessibility testing, formula rendering verification and interactive quizzes.
 - Durable job queue, controlled retries and restart recovery.
 - Authentication, stronger media validation, bounded queue and additional browser security review for deployment.
 - Timestamped transcripts, multilingual evaluation and slide/diagram extraction.
@@ -318,7 +420,7 @@ This project was originally developed as a collaborative group project under the
 
 This repository represents an updated and enhanced version of our original group project, developed using the original project source code as its foundation.
 
-The updated version includes improvements in dependency management, database configuration, environment security, AI model integration, processing status management, error handling, failure recovery, application testing, and project documentation.
+The updated version includes improvements in dependency management, database configuration, environment security, AI model integration, processing status management, error handling, failure recovery, application testing, frontend design, and project documentation. The Liquid Glass frontend redesign was implemented with assistance from Claude and integrated and tested locally.
 
 Credit for the original implementation belongs to all members of the original project team. The original implementation, architecture diagrams, copyright notice, and license have been preserved with appropriate attribution.
 
