@@ -1,199 +1,90 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Upload New Video</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+{% extends 'layout.html' %}
+{% from '_components.html' import icon %}
+{% block title %}Upload Lecture{% endblock %}
 
-    <style>
-        /* --- Page Layout --- */
-        body {
-            font-family: "Inter", "Open Sans", Arial, sans-serif;
-            background-color: #f0f2f5;
-            color: #111;
-            margin: 0;
-            padding: 0;
-            position: relative;
-        }
+{% block content %}
+<a class="back-link" href="{{ url_for('index') }}">{{ icon('arrow-left') }}<span>Back to Library</span></a>
 
-        .site-header {
-            text-align: center;
-            padding: 50px 20px 20px;
-            position: relative;
-        }
+<header class="hero" style="padding-top:0">
+  <div class="hero__copy">
+    <h1 class="page-title">Upload a Lecture</h1>
+    <p class="lead">Add a recorded lecture. VideoLearn transcribes it and prepares your summary, notes, cheatsheet, interview questions and MCQs.</p>
+  </div>
+</header>
 
-        /* --- ✕ Back Button --- */
-        .btn-back {
-            position: absolute;
-            top: 20px;
-            right: 25px;
-            background: #FF006B;
-            color: #fff;
-            font-weight: 800;
-            font-size: 1rem;
-            border: 3px solid #000;
-            border-radius: 0;
-            padding: 6px 14px;
-            cursor: pointer;
-            text-decoration: none;
-            transition: background-color 0.2s ease;
-        }
+<div class="upload-layout">
+  <form class="panel panel--form glass" id="upload-form" method="POST" enctype="multipart/form-data" action="{{ url_for('upload_file') }}"
+        data-max-mb="{{ upload_max_mb }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
-        .btn-back:hover {
-            background: #d4005b;
-        }
+    <div class="field">
+      <label class="field__label" for="title">Lecture title</label>
+      <input class="input" type="text" id="title" name="title" maxlength="200" required autocomplete="off" placeholder="e.g. Introduction to Neural Networks" aria-describedby="title-hint title-error">
+      <div class="field__hint" id="title-hint">1–200 characters. The AI may suggest a better title once processing finishes.</div>
+      <div class="field__error" id="title-error" role="alert" hidden></div>
+    </div>
 
-        .site-header h1 {
-            font-size: 2.5rem;
-            font-weight: 800;
-            color: #000;
-            margin-bottom: 8px;
-        }
+    <div class="field">
+      <span class="field__label" id="video-label">Lecture video</span>
+      <div class="dropzone" id="dropzone">
+        <input class="dropzone__input" type="file" id="video" name="video" accept=".mp4,.mov,.avi,.mkv,.m4v" required aria-labelledby="video-label" aria-describedby="video-hint video-error">
+        <span class="dropzone__icon">{{ icon('upload') }}</span>
+        <span class="dropzone__title"><span class="needs-js">Drag &amp; drop your video here</span><noscript>Choose your video file</noscript></span>
+        <span class="dropzone__text needs-js">or</span>
+        <span class="btn btn-glass btn-sm">Browse Files</span>
+      </div>
+      <div class="field__hint" id="video-hint">MP4, MOV, AVI, MKV or M4V · request limit {{ upload_max_mb }} MiB (the limit applies to the whole upload request, including form overhead).</div>
+      <div class="field__error" id="video-error" role="alert" hidden></div>
 
-        .subtitle {
-            color: #555;
-            font-size: 1rem;
-        }
-
-        /* --- Upload Form Card --- */
-        .upload-form {
-            background: #fff; /* Plain white background */
-            border: 3px solid #000;
-            border-radius: 0;
-            max-width: 700px;
-            margin: 60px auto;
-            padding: 40px 50px;
-            position: relative;
-            text-align: left;
-        }
-
-        /* --- Heading --- */
-        .upload-form h1 {
-            text-align: center;
-            color: #000;
-            font-size: 2rem;
-            font-weight: 800;
-            margin-bottom: 40px;
-        }
-
-        /* --- Form Elements --- */
-        .form-group {
-            margin-bottom: 25px;
-        }
-
-        .form-group label {
-            display: block;
-            margin-bottom: 10px;
-            font-weight: 700;
-            color: #000;
-        }
-
-        .form-group input[type="text"],
-        .form-group input[type="file"] {
-            width: 100%;
-            padding: 10px 12px;
-            border: 2px solid #000;
-            border-radius: 0;
-            font-size: 1rem;
-            box-sizing: border-box;
-            background: #fff;
-            color: #111;
-        }
-
-        .form-group input[type="file"] {
-            padding: 6px;
-        }
-
-        /* --- Upload Button --- */
-        .btn-submit {
-            width: 100%;
-            padding: 14px 0;
-            background: #FF006B;
-            color: #fff;
-            font-weight: 800;
-            font-size: 1.1rem;
-            border: 3px solid #000;
-            border-radius: 0;
-            cursor: pointer;
-            transition: background-color 0.2s ease;
-        }
-
-        .btn-submit:hover {
-            background: #d4005b;
-        }
-
-        /* --- Flash Messages --- */
-        .flash-messages {
-            list-style: none;
-            padding: 0;
-            margin: 0 0 25px 0;
-        }
-
-        .flash-messages li {
-            padding: 15px;
-            background: #d1e7dd;
-            color: #0f5132;
-            border: 2px solid #000;
-            border-radius: 0;
-            text-align: center;
-            font-weight: 600;
-        }
-
-        /* --- Responsive --- */
-        @media (max-width: 600px) {
-            .upload-form {
-                padding: 30px 20px;
-            }
-            .upload-form h1 {
-                font-size: 1.7rem;
-            }
-            .btn-back {
-                top: 15px;
-                right: 15px;
-                padding: 5px 10px;
-                font-size: 0.9rem;
-            }
-        }
-    </style>
-</head>
-
-<body>
-    <header class="site-header">
-        <a href="{{ url_for('index') }}" class="btn-back">✕ Back</a>
-        <h1>Upload a New Video</h1>
-        <p class="subtitle">Add your latest creation to the gallery</p>
-    </header>
-
-    <main>
-        <div class="upload-form">
-
-            {% with messages = get_flashed_messages() %}
-                {% if messages %}
-                    <ul class="flash-messages">
-                    {% for message in messages %}
-                        <li>{{ message }}</li>
-                    {% endfor %}
-                    </ul>
-                {% endif %}
-            {% endwith %}
-
-            <form method="POST" enctype="multipart/form-data">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <div class="form-group">
-                    <label for="title">Video Title:</label>
-                    <input type="text" id="title" name="title" maxlength="200" required>
-                </div>
-                
-                <div class="form-group">
-                    <label for="video">Video File (MP4, MOV, AVI, MKV, M4V):</label>
-                    <input type="file" id="video" name="video" accept=".mp4,.mov,.avi,.mkv,.m4v" required>
-                </div>
-
-                <p>Maximum request size: {{ upload_max_mb }} MiB. Browser playback depends on codec support.</p>
-                <button type="submit" class="btn-submit">Upload</button>
-            </form>
+      <div class="file-card" id="file-card" hidden>
+        <span class="file-card__icon">{{ icon('film') }}</span>
+        <div class="file-card__meta">
+          <div class="file-card__name" id="file-name"></div>
+          <div class="file-card__size" id="file-size"></div>
         </div>
-    </main>
-</body>
-</html>
+        <div class="file-card__actions">
+          <button type="button" class="btn btn-glass btn-sm" id="file-replace">Replace</button>
+          <button type="button" class="btn btn-ghost-danger btn-sm" id="file-remove">{{ icon('x') }}<span>Remove</span></button>
+        </div>
+      </div>
+      <div class="field__hint" id="file-warning" role="status" hidden style="color:var(--queued-fg);font-weight:600"></div>
+    </div>
+
+    <div class="upload-status" id="upload-status" role="status" hidden>
+      <div class="upload-status__title">{{ icon('spinner', 'spin') }}<span>Uploading your lecture…</span></div>
+      <div class="indeterminate" aria-hidden="true"></div>
+      <p class="field__hint">Keep this page open until the upload finishes. This step only sends the file to the server — transcription and AI generation then run in the background.</p>
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary btn-lg" id="submit-btn">{{ icon('upload') }}<span>Upload &amp; Generate</span></button>
+      <a class="btn btn-glass btn-lg" href="{{ url_for('index') }}" id="cancel-link">Cancel</a>
+    </div>
+  </form>
+
+  <aside class="upload-side" style="display:grid;gap:var(--sp-5)">
+    <section class="panel glass" aria-labelledby="limits-title">
+      <h2 class="panel__title" id="limits-title">Before you upload</h2>
+      <ul class="limits">
+        <li>{{ icon('film') }}<span><strong>Formats:</strong> MP4, MOV, AVI, MKV, M4V.</span></li>
+        <li>{{ icon('upload') }}<span><strong>Size:</strong> up to {{ upload_max_mb }} MiB per request.</span></li>
+        <li>{{ icon('play') }}<span><strong>Playback:</strong> whether a video plays in your browser depends on its codec support. Uploads are validated by the server.</span></li>
+      </ul>
+    </section>
+    <section class="panel glass" aria-labelledby="flow-title">
+      <h2 class="panel__title" id="flow-title">What happens next</h2>
+      <ol class="steps">
+        <li><strong>Upload and validation</strong>The video is uploaded and checked by the server.</li>
+        <li><strong>Transcription</strong>Whisper generates the transcript.</li>
+        <li><strong>Learning materials</strong>AI writes the summary, notes, cheatsheet, interview Q&amp;A, MCQs and tags.</li>
+        <li><strong>Evaluation</strong>Semantic similarity (BERTScore F1) is calculated.</li>
+        <li><strong>Ready</strong>The completed lecture becomes available in your library.</li>
+      </ol>
+    </section>
+  </aside>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/upload.js') }}" defer></script>
+{% endblock %}
