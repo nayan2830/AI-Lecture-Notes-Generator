@@ -191,7 +191,12 @@ The development environment was tested on Windows with Python 3.11.18 and CPU in
 
 ### Installation
 
-Download or clone this repository using its GitHub Code menu, then open a terminal in the project root.
+Clone the repository and open the project directory:
+
+```powershell
+git clone https://github.com/nayan2830/AI-Lecture-Notes-Generator.git
+cd AI-Lecture-Notes-Generator
+```
 
 On Windows, FFmpeg can be installed with:
 
@@ -355,7 +360,8 @@ The redesigned interface was tested locally with the existing backend and real A
 | Live upload and AI generation | 20 | 0 |
 | Rendered pages, CSRF, static assets, sanitization and database checks | 24 | 0 |
 | Phase 15 subtotal | 76 | 0 |
-| Cumulative Phase 12 and Phase 15 check executions | 152 | 0 |
+| Final post-merge smoke testing | 7 | 0 |
+| Cumulative Phase 12 and Phase 15 check executions | 159 | 0 |
 
 These counts combine manual and scripted checks, including repeated regression checks; they are not a committed automated test suite or a measure of exhaustive coverage. The frontend redesign was assisted by Claude, which separately reported 69 Chromium browser checks using stubbed AI libraries and a sanitization stand-in. Those checks are excluded from the local total.
 
