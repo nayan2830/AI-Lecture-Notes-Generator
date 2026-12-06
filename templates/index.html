@@ -1,272 +1,165 @@
-<!DOCTYPE html>
-<html lang="en">
+{% extends 'layout.html' %}
+{% from '_components.html' import icon, status_badge, score_meter, delete_dialog, delete_form %}
+{% block title %}Lecture Library{% endblock %}
 
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title> Video Analysis </title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-</head>
+{% block content %}
+{% set total = videos | length %}
+{% set n_completed = videos | selectattr('status', 'equalto', 'completed') | list | length %}
+{% set n_active = (videos | selectattr('status', 'equalto', 'queued') | list | length) + (videos | selectattr('status', 'equalto', 'processing') | list | length) %}
+{% set n_failed = videos | selectattr('status', 'equalto', 'failed') | list | length %}
 
-<body>
-  <header class="site-header">
-    <h1>My Lectures</h1>
-    <p class="subtitle">Designed to make educational lectures more accessible and engaging.
-      It provides a central place where teachers can upload their recorded lectures and students can easily explore,
-      review, and understand the content.</p>
-  </header>
+<section class="hero" aria-labelledby="page-heading">
+  <div class="hero__row">
+    <div class="hero__copy">
+      <h1 class="page-title" id="page-heading">Your Learning Library</h1>
+      <p class="lead">Transform your lectures into organized notes, revision materials and interview preparation resources.</p>
+    </div>
+    <a href="{{ url_for('upload_file') }}" class="btn btn-primary btn-lg">{{ icon('plus') }}<span>Upload Lecture</span></a>
+  </div>
 
-  <main class="main-content">
-    <div class="header-actions">
-      <a href="{{ url_for('upload_file') }}" class="btn-upload">+ Upload New Video</a>
+  <form method="GET" action="{{ url_for('index') }}" class="search" role="search" data-clear-url="{{ url_for('index') }}">
+    <label for="search-input" class="sr-only">Search lectures by title or tag</label>
+    {{ icon('search', 'search__icon') }}
+    <input type="search" id="search-input" name="q" value="{{ q }}" class="input" placeholder="Search by title or tag…" autocomplete="off" maxlength="200">
+    <button type="button" class="search__clear needs-js" aria-label="Clear search text" hidden>{{ icon('x') }}</button>
+    <button type="submit" class="btn btn-primary search__submit">Search</button>
+  </form>
+</section>
+
+{% if not q and total > 0 %}
+<section class="stats" aria-label="Library overview">
+  <div class="stat glass"><span class="stat__icon stat__icon--total">{{ icon('film') }}</span><div><div class="stat__value">{{ total }}</div><div class="stat__label">Total lectures</div></div></div>
+  <div class="stat glass"><span class="stat__icon stat__icon--completed">{{ icon('check-circle') }}</span><div><div class="stat__value">{{ n_completed }}</div><div class="stat__label">Completed</div></div></div>
+  <div class="stat glass"><span class="stat__icon stat__icon--active">{{ icon('clock') }}</span><div><div class="stat__value">{{ n_active }}</div><div class="stat__label">Queued or processing</div></div></div>
+  <div class="stat glass"><span class="stat__icon stat__icon--failed">{{ icon('alert-circle') }}</span><div><div class="stat__value">{{ n_failed }}</div><div class="stat__label">Failed</div></div></div>
+</section>
+{% endif %}
+
+{% if q %}
+<div class="results-bar" role="status">
+  <p>{% if total %}<strong>{{ total }}</strong> {{ 'lecture matches' if total == 1 else 'lectures match' }}{% else %}No lectures match{% endif %} “<strong>{{ q }}</strong>”</p>
+  <a class="btn btn-glass btn-sm" href="{{ url_for('index') }}">{{ icon('x') }}<span>Clear search</span></a>
+</div>
+{% endif %}
+
+{% if n_active %}
+<div class="notice glass" role="status">
+  {{ icon('spinner', 'spin') }}
+  <p>{{ n_active }} {{ 'lecture is' if n_active == 1 else 'lectures are' }} still queued or processing in this view. Progress is not tracked live — refresh the page to check the latest status.</p>
+  <a class="btn btn-glass btn-sm js-reload" href="{{ request.full_path.rstrip('?') }}">{{ icon('refresh') }}<span>Refresh</span></a>
+</div>
+{% endif %}
+
+{% if videos %}
+<section class="grid" aria-label="Lectures">
+  {% for video in videos %}
+  {% set status = video['status'] %}
+  {% set title = video['title'] if video['title'] else 'Untitled lecture' %}
+  {% set desc = (video['description'] or '').strip() %}
+  <article class="lecture-card glass" data-status="{{ status }}">
+    <div class="thumb{% if not video['poster'] %} thumb--missing{% endif %}">
+      {% if video['poster'] %}
+      <img class="thumb__img" src="{{ url_for('static', filename='thumbs/' + video['poster']) }}" alt="" loading="lazy" decoding="async">
+      {% endif %}
+      <div class="thumb__fallback">{{ icon('film') }}<span>Thumbnail unavailable</span></div>
+      <div class="thumb__status">{{ status_badge(status) }}</div>
+      {% if video['filename'] %}
+      <button type="button" class="thumb__play js-play-preview needs-js" data-src="{{ url_for('static', filename='videos/' + video['filename']) }}" aria-label="Preview video fullscreen: {{ title }}">{{ icon('play') }}</button>
+      {% endif %}
     </div>
 
-    {% with messages = get_flashed_messages() %}
-    {% if messages %}
-    <ul class="flash-messages">
-      {% for message in messages %}
-      <li>{{ message }}</li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-    {% endwith %}
+    <div class="lecture-card__body">
+      <h2 class="lecture-card__title"><a href="{{ url_for('video_page', video_id=video['id']) }}">{{ title }}</a></h2>
 
-    <!-- --------------search -->
+      {{ score_meter(video, compact=True) }}
 
-    <form method="GET" action="{{ url_for('index') }}" class="search-container">
-      <input type="text" name="q" value="{{ q }}" placeholder="Search videos..." class="search-input">
-      <button type="submit" class="search-button">Search</button>
-    </form>
+      {% if status == 'queued' %}
+      <div class="lecture-card__note lecture-card__note--queued">{{ icon('clock') }}<span>Waiting in the queue. Study materials will be available after processing — refresh to check.</span></div>
+      {% elif status == 'processing' %}
+      <div class="lecture-card__note lecture-card__note--processing">{{ icon('spinner', 'spin') }}<span>Generating transcript and study materials. Refresh to check the latest status.</span></div>
+      {% elif status == 'failed' %}
+      <div class="lecture-card__note lecture-card__note--failed">{{ icon('alert-circle') }}<span>Processing failed. Recovery is available through the existing recovery utility (<code>python auto_update_transcripts.py</code>, run with the server stopped).</span></div>
+      {% endif %}
 
-
-
-    <!-- video list -->
-
-    <section class="video-grid">
-      {% for video in videos %}
-      <div class="video-card">
-        <div class="thumbnail-wrapper">
-          <video preload="metadata" poster="{{ url_for('static', filename='thumbs/' + video['poster']) }}"
-            class="video-thumb">
-            <source src="{{ url_for('static', filename='videos/' + video['filename']) }}"  />
-            Your browser does not support the video tag.
-          </video>
-        </div>
-
-        <div class="video-info">
-          <h2 class="video-title">{{ video['title'] if video['title'] else 'Not available' }}</h2>
-          <p>Processing status: {{ video.status }}</p>
-          {% if video.status in ('queued', 'processing') %}<p>Refresh to check progress.</p>{% elif video.status == 'failed' %}<p>Processing failed. Use the recovery utility.</p>{% endif %}
-
-          {% if video['bertscore'] %}
-          <p class="bertscore-display"> Semantic Similarity:
-            <strong>{{ "%.2f"|format(video['bertscore'] * 100) }}%</strong>
-          </p>
-          {% endif %}
-
-
-          {% if video['description'] %}
-          <div class="description-box">
-            {% set short_desc = video['description'][:120] + ('...' if video['description']|length > 120 else '') %}
-            <p>{{ short_desc }}</p>
-            {% if video['description']|length > 120 %}
-            <button class="btn-readmore" data-description="{{ video['description'] }}">Read more</button>
-            {% endif %}
-          </div>
-
-          {% if video.tags %}
-          <div class="tag-chip-container">
-            {% for tag in video.tags.split(',') %}
-            <span class="tag-chip" data-tag="{{ tag.strip() }}">{{ tag.strip() }}</span>
-            {% endfor %}
-          </div>
-          {% endif %}
-
-
-
-          <br>
-
-          {% endif %}
-          <!-- 🎬 Show Transcript Button -->
-          <button class="btn-transcript" data-transcript="{{ video['transcrib'] if video['transcrib'] else '' }}">
-            Show Transcript
-          </button>
-
-          <a href="{{ url_for('video_page', video_id=video['id']) }}" class="btn-study">
-            📚 Study Material
-          </a>
-
-          <form action="{{ url_for('delete_video', video_id=video['id']) }}" method="POST"
-            onsubmit="return confirm('Delete this video?');">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button class="btn-delete" type="submit" {% if video.status in ('queued', 'processing') %}disabled{% endif %}>🗑 Delete</button>
-          </form>
-
-        </div>
-      </div>
+      {% if desc %}
+      <p class="lecture-card__summary">
+        {{- desc[:140] }}{% if desc | length > 140 %}…{% endif %}
+        {%- if desc | length > 140 %} <button type="button" class="link-btn js-read-more needs-js" data-title="{{ title }}" data-body="{{ desc }}">Read more</button>{% endif %}
+      </p>
+      {% elif status in ('queued', 'processing') %}
+      <p class="lecture-card__summary lecture-card__summary--empty">Summary not generated yet.</p>
+      {% elif status == 'failed' %}
+      <p class="lecture-card__summary lecture-card__summary--empty">No summary was generated.</p>
       {% else %}
-      <p class="no-videos">No videos found. Why not upload one?</p>
-      {% endfor %}
-    </section>
-  </main>
+      <p class="lecture-card__summary lecture-card__summary--empty">No summary available for this lecture.</p>
+      {% endif %}
 
-  <!-- 📜 Transcript Modal -->
-  <div class="transcript-modal" id="transcriptModal">
-    <div class="transcript-content">
-      <button class="close-btn" id="closeModal">✕</button>
-      <h3>Transcript</h3>
-      <p id="transcriptText"></p>
+      {% set tag_list = (video['tags'] or '').split(',') | map('trim') | select | list %}
+      {% if tag_list %}
+      <ul class="chips" aria-label="Tags" style="list-style:none;margin:0;padding:0">
+        {% for tag in tag_list %}
+        <li><a class="chip" href="{{ url_for('index', q=tag) }}" title="Search lectures tagged “{{ tag }}”">{{ tag }}</a></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+
+    <div class="lecture-card__foot">
+      <a class="btn btn-primary btn-sm lecture-card__study" href="{{ url_for('video_page', video_id=video['id']) }}">{{ icon('book') }}<span>Open Study Materials</span></a>
+      {# With JavaScript this opens a dialog; without it, it opens the transcript tab of the study workspace. #}
+      <a class="btn btn-glass btn-sm js-show-transcript" href="{{ url_for('video_page', video_id=video['id']) }}#transcript" data-title="{{ title }}" data-body="{{ video['transcrib'] or '' }}">{{ icon('file-text') }}<span>Show Transcript</span></a>
+      {{ delete_form(video, csrf_token, 'Delete') }}
+    </div>
+  </article>
+  {% endfor %}
+</section>
+
+{% elif q %}
+<section class="empty glass" aria-labelledby="empty-title">
+  <span class="empty__icon">{{ icon('search') }}</span>
+  <h2 class="empty__title" id="empty-title">No matching lectures</h2>
+  <p class="empty__text">Nothing matched “{{ q }}”. Search compares your text with lecture titles and generated tags — try a shorter or different keyword.</p>
+  <div class="empty__actions">
+    <a class="btn btn-primary" href="{{ url_for('index') }}">{{ icon('library') }}<span>Show all lectures</span></a>
+    <a class="btn btn-glass" href="{{ url_for('upload_file') }}">{{ icon('upload') }}<span>Upload Lecture</span></a>
+  </div>
+</section>
+
+{% else %}
+<section class="empty glass" aria-labelledby="empty-title">
+  <span class="empty__icon">{{ icon('film') }}</span>
+  <h2 class="empty__title" id="empty-title">Your library is empty</h2>
+  <p class="empty__text">Upload a lecture video and VideoLearn will transcribe it and prepare a summary, study notes, a cheatsheet, interview questions and MCQs.</p>
+  <div class="empty__actions">
+    <a class="btn btn-primary btn-lg" href="{{ url_for('upload_file') }}">{{ icon('upload') }}<span>Upload your first lecture</span></a>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+
+{% block dialogs %}
+{{ delete_dialog() }}
+
+<dialog class="modal" id="text-dialog" aria-labelledby="text-dialog-title">
+  <div class="modal__panel">
+    <div class="modal__head">
+      <div>
+        <h2 class="modal__title" id="text-dialog-title">Details</h2>
+        <p class="modal__sub" id="text-dialog-sub"></p>
+      </div>
+      <button type="button" class="icon-btn js-dialog-close" aria-label="Close dialog">{{ icon('x') }}</button>
+    </div>
+    <div class="modal__body" tabindex="0" aria-label="Scrollable text">
+      <p class="modal__text" id="text-dialog-body"></p>
+    </div>
+    <div class="modal__foot">
+      <button type="button" class="btn btn-glass js-dialog-copy">{{ icon('copy') }}<span>Copy</span></button>
+      <button type="button" class="btn btn-primary js-dialog-close">Close</button>
     </div>
   </div>
-  <!-- 📝 Description Modal -->
-  <div class="description-modal" id="descriptionModal">
-    <div class="description-content">
-      <button class="close-btn" id="closeDescription">✕</button>
-      <h3>Description</h3>
-      <p id="descriptionText"></p>
-    </div>
-  </div>
+</dialog>
+{% endblock %}
 
-  <script>
-
-    document.addEventListener("DOMContentLoaded", () => {
-      const tags = document.querySelectorAll(".tag-chip");
-      const colors = [
-        '#fca5a5', // red
-        '#bbf7d0', // green
-        '#93c5fd', // blue
-        '#fef9c3', // yellow
-        '#e9d5ff', // purple
-        '#fde68a', // amber
-        '#a5f3fc', // cyan
-        '#ffc9de', // pink
-        '#d9f99d', // lime
-        '#c7d2fe', // indigo
-        '#ffedd5', // orange
-        '#fcd5ce', // coral
-        '#d8f3dc', // mint
-        '#e0def4', // lavender
-        '#ffe4e6', // rose
-        '#fef2f2'  // light red
-      ];
-
-      tags.forEach(tag => {
-        const text = tag.dataset.tag;
-        let hash = 0;
-        for (let i = 0; i < text.length; i++) {
-          hash += text.charCodeAt(i);
-        }
-        const colorIndex = hash % colors.length;
-        tag.style.backgroundColor = colors[colorIndex];
-      });
-    });
-
-    document.addEventListener("DOMContentLoaded", () => {
-      /* ========================================
-         🎨 1. Assign unique pastel color per card
-      ========================================= */
-      const cards = document.querySelectorAll(".video-card");
-
-      cards.forEach(card => {
-        const titleEl = card.querySelector(".video-title");
-        const title = titleEl ? titleEl.textContent.trim() : "default";
-
-        let hash = 0;
-        for (let i = 0; i < title.length; i++) {
-          hash = title.charCodeAt(i) + ((hash << 5) - hash);
-        }
-
-        const hue = Math.abs(hash) % 360;
-        const pastelColor = `hsl(${hue}, 100%, 85%)`;
-        card.style.backgroundColor = pastelColor;
-        const borderColor = `hsl(${hue}, 80%, 45%)`;
-        const thumb = card.querySelector(".thumbnail-wrapper");
-        if (thumb) thumb.style.borderColor = borderColor;
-      });
-
-      /* ========================================
-         🎥 2. Enable fullscreen video playback
-      ========================================= */
-      const videos = document.querySelectorAll(".video-thumb");
-
-      videos.forEach(video => {
-        video.addEventListener("click", async () => {
-          try {
-            if (video.requestFullscreen) await video.requestFullscreen();
-            else if (video.webkitRequestFullscreen) await video.webkitRequestFullscreen();
-            else if (video.msRequestFullscreen) await video.msRequestFullscreen();
-
-            video.setAttribute("controls", true);
-            await video.play();
-
-            const exitHandler = () => {
-              if (!document.fullscreenElement &&
-                !document.webkitFullscreenElement &&
-                !document.msFullscreenElement) {
-                video.pause();
-                video.removeAttribute("controls");
-                video.currentTime = 0;
-                document.removeEventListener("fullscreenchange", exitHandler);
-                document.removeEventListener("webkitfullscreenchange", exitHandler);
-              }
-            };
-
-            document.addEventListener("fullscreenchange", exitHandler);
-            document.addEventListener("webkitfullscreenchange", exitHandler);
-          } catch (err) {
-            console.error("Fullscreen failed:", err);
-          }
-        });
-      });
-
-      /* ========================================
-         📝 3. Transcript Popup Functionality
-      ========================================= */
-      const modal = document.getElementById("transcriptModal");
-      const transcriptText = document.getElementById("transcriptText");
-      const closeModal = document.getElementById("closeModal");
-
-      document.querySelectorAll(".btn-transcript").forEach(button => {
-        button.addEventListener("click", () => {
-          const transcript = button.dataset.transcript.trim();
-          transcriptText.textContent = transcript ? transcript : "Transcript not available.";
-          modal.style.display = "flex";
-        });
-      });
-
-      closeModal.addEventListener("click", () => {
-        modal.style.display = "none";
-      });
-
-      modal.addEventListener("click", (e) => {
-        if (e.target === modal) modal.style.display = "none";
-      });
-    });
-
-    /* ========================================
-   📄 4. Description Popup Functionality
-========================================= */
-    const descModal = document.getElementById("descriptionModal");
-    const descText = document.getElementById("descriptionText");
-    const closeDesc = document.getElementById("closeDescription");
-
-    document.querySelectorAll(".btn-readmore").forEach(button => {
-      button.addEventListener("click", () => {
-        const fullDesc = button.dataset.description.trim();
-        descText.textContent = fullDesc ? fullDesc : "No description available.";
-        descModal.style.display = "flex";
-      });
-    });
-
-    closeDesc.addEventListener("click", () => {
-      descModal.style.display = "none";
-    });
-
-    descModal.addEventListener("click", (e) => {
-      if (e.target === descModal) descModal.style.display = "none";
-    });
-
-  </script>
-</body>
-
-</html>
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/dashboard.js') }}" defer></script>
+{% endblock %}
